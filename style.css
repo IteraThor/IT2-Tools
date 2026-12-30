@@ -1,0 +1,34 @@
+/* Menu. Ring Studio has its own style; the look is the same: warm wall, black, one orange. */
+@font-face { font-family: Adventor; src: url(ring-studio/fonts/texgyreadventor-regular.otf); font-weight: 400; font-display: swap; }
+@font-face { font-family: Adventor; src: url(ring-studio/fonts/texgyreadventor-bold.otf); font-weight: 700; font-display: swap; }
+
+:root { --ink: #141414; --paper: #f6f3ec; --hot: #ff5b1f; --gap: clamp(12px, 1.4vw, 20px); color-scheme: light; font: 400 16px/1.35 Adventor, "Century Gothic", sans-serif; }
+* { box-sizing: border-box; margin: 0; }
+body { min-height: 100svh; display: flex; flex-direction: column; gap: var(--gap); max-width: 1500px; margin: 0 auto; padding: clamp(16px, 2.4vw, 32px); background: #c4bfb6; color: var(--ink); -webkit-tap-highlight-color: transparent; }
+h1 { font-size: 26px; letter-spacing: -.035em; display: flex; align-items: center; gap: 11px; padding: 2px 0 6px; }
+h1 svg { width: 32px; fill: none; stroke: var(--hot); stroke-width: 5; }
+
+main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(230px, 1fr); gap: var(--gap); }
+.tile { position: relative; overflow: hidden; border-radius: 28px; padding: 24px 28px; display: flex; flex-direction: column; justify-content: flex-end; color: inherit; text-decoration: none; }
+a.tile { background: var(--ink); color: var(--paper); padding: 0; }
+.pic { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: scale .5s cubic-bezier(.2, .8, .3, 1); }
+.name { padding: 18px 28px 20px; }
+.tile h2 { font-size: clamp(28px, 2.5vw, 38px); line-height: 1; letter-spacing: -.045em; }
+a.tile p { margin-top: 7px; opacity: .72; }
+a.tile { box-shadow: 0 1px 2px rgb(0 0 0 / .12), 0 14px 34px -14px rgb(0 0 0 / .35); }
+a.tile:hover img { scale: 1.035; }
+a.tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 0 var(--hot); transition: box-shadow .2s; }
+a.tile:hover::after, a.tile:focus-visible::after { box-shadow: inset 0 0 0 4px var(--hot); }
+a.tile:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+.soon { background: rgb(20 20 20 / .07); }
+.soon p { font-weight: 700; color: rgb(20 20 20 / .66); }
+
+@media (max-width: 700px) {
+  main { grid-template-columns: 1fr; grid-auto-rows: auto; }
+  .soon { padding: 20px 22px; }
+  .name { padding: 16px 22px 18px; }
+  .pic { flex: 1 0 auto; aspect-ratio: 1.12; }
+  .soon { min-height: 84px; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

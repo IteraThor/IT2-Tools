@@ -1,0 +1,185 @@
+// What is on the ring, and how it is drawn. The same drawing goes on the 3D ring (real colors) and into
+// the print file (four pure colors that are read back as filament numbers).
+
+import { LEN, PART_LEN, BAND, midOf, partAt, FLAT_V0, FLAT_V1 } from "./ring.js";
+import { PATTERNS } from "./patterns.js";
+import { isOwn } from "./ownfonts.js";
+
+// seven that really look different
+export const FONTS = ["Righteous", "Russo One", "Anton", "Bangers", "Permanent Marker", "Pacifico", "Press Start 2P"];
+// fonts of earlier versions, in saved designs: the closest one now
+export const closest = (f) => ({ "Black Ops One": "Russo One", "Archivo Black": "Russo One", Staatliches: "Anton", Adventor: "Righteous", Creepster: "Bangers" })[f] || f;
+export const fontCss = (f, px) => `${px}px "${f}"${isOwn(f) ? ', "Righteous"' : ""}`;
+
+// Art stays on the flat front. On the curves it would run through 50 layers, each with its own color changes.
+
+const PAD = 2;                       // mm drawn beyond both ends of a part
+
+const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+const sizes = new Map();
+function textBox(text, font) {
+  const key = font + "|" + text;
+  if (!sizes.has(key)) {
+    probe.font = fontCss(font, 100);
+    const m = probe.measureText(text || " "), H = probe.measureText("H");
+    if (sizes.size > 400) sizes.clear();
+    sizes.set(key, { l: m.actualBoundingBoxLeft, r: m.actualBoundingBoxRight, a: m.actualBoundingBoxAscent, d: m.actualBoundingBoxDescent, cap: H.actualBoundingBoxAscent || 72 });
+  }
+  return sizes.get(key);
+}
+export const forgetFonts = () => sizes.clear();
+
+export const SLANT = 0.22;
+// open = mm added between all letters, off = mm the word stands beside its place (see fit.js)
+const spread = (it) => (it.open ? ([...it.text].length - 1) * it.open : 0);
+// a word around 0, 0 with y down, in mm
+export function drawWord(c, it) {
+  const t = textBox(it.text, it.font), k = it.size / t.cap, y = (t.a - t.d) / 2;
+  if (it.slant) c.transform(1, 0, -SLANT, 1, 0, 0);
+  c.scale(k, k);
+  c.font = fontCss(it.font, 100);
+  let x = (t.l - t.r) / 2 - spread(it) / 2 / k, before = "";
+  if (!it.open) return c.fillText(it.text, x, y);
+  for (const q of it.text) { before += q; c.fillText(q, x + c.measureText(before).width - c.measureText(q).width, y); x += it.open / k; }
+}
+// do the letters of this word touch, as in handwriting?
+export function joined(it) {
+  const px = 60, count = (text) => {
+    probe.font = fontCss(it.font, px);
+    const w = Math.ceil(probe.measureText(text).width) + 2 * px, h = 3 * px;
+    probe.canvas.width = w; probe.canvas.height = h;
+    probe.font = fontCss(it.font, px);
+    probe.fillText(text, px, 2 * px);
+    const d = probe.getImageData(0, 0, w, h).data, seen = new Uint8Array(w * h);
+    let n = 0;
+    for (let i = 0; i < seen.length; i++) {
+      if (seen[i] || d[4 * i + 3] < 128) continue;
+      n++;
+      const todo = [i]; seen[i] = 1;
+      while (todo.length) { const q = todo.pop(); for (const o of [q - 1, q + 1, q - w, q + w]) if (o >= 0 && o < seen.length && !seen[o] && d[4 * o + 3] >= 128) { seen[o] = 1; todo.push(o); } }
+    }
+    return n;
+  };
+  return count(it.text) < [...it.text].reduce((s, q) => s + count(q), 0);
+}
+// width and height in mm; size = height of a capital letter
+export function boxOf(it) {
+  const b = textBox(it.text, it.font), k = it.size / b.cap, h = Math.max(it.size * 0.5, (b.a + b.d) * k);
+  return { w: Math.max(4, (b.l + b.r) * k + spread(it) + (it.slant ? h * SLANT : 0)), h };
+}
+// every copy: place, turn; words on the lower half are turned so they stay upright
+export function copiesOf(it) {
+  const n = it.repeat || 1;
+  return Array.from({ length: n }, (_, i) => {
+    const u = (((it.u + (i * LEN) / n) % LEN) + LEN) % LEN, low = u > LEN * 0.25 + 0.01 && u < LEN * 0.75 - 0.01;
+    return { u: u + (low ? -1 : 1) * (it.off || 0), v: it.v, rot: (it.rot || 0) + (low ? Math.PI : 0), low };
+  });
+}
+
+// half the room a word takes along the ring
+const halfOf = (it, rot = it.rot || 0) => { const b = boxOf(it); return (Math.abs(b.w * Math.cos(rot)) + Math.abs(b.h * Math.sin(rot))) / 2; };
+// where words stand: middle, half width along the ring, item
+const gapsOf = (art) => art.items.flatMap((it) => {
+  return copiesOf(it).map((q) => [q.u, halfOf(it, q.rot), it]);
+});
+
+// --- drawing. c is set so that 1 unit = 1 mm, x = u, y = v (towards the outer edge).
+export function drawPattern(c, art, ink, u0, u1) {
+  const v0 = FLAT_V0, v1 = FLAT_V1;
+  c.fillStyle = ink[0];
+  c.fillRect(u0 - 5, -5, u1 - u0 + 10, BAND + 10);
+  const p = PATTERNS.find((x) => x.id === art.pattern?.id);
+  if (!p) return;
+  c.save();
+  c.beginPath();
+  c.rect(u0 - 5, v0, u1 - u0 + 10, v1 - v0);
+  c.clip();
+  p.draw({ c, u0, u1, v0, v1, W: v1 - v0, L: LEN, ink, gaps: p.quiet ? gapsOf(art) : [], z: art.pattern.size, s: art.pattern.size * 0.62, seed: art.pattern.seed || 1 });
+  c.restore();
+}
+// Is the art kept away from the words? The person decides (art.clear); otherwise busy designs do and calm ones do
+// not, they leave room by themselves.
+export const isClear = (art) => art.clear ?? !(PATTERNS.find((x) => x.id === art.pattern?.id)?.quiet ?? true);
+const AROUND = 2, STRIP = 3;         // mm around a word; art less than this high above or below it goes too
+function clearBox(c, it, ink, u0, u1) {
+  const b = boxOf(it), w = b.w - (it.slant ? b.h * SLANT : 0) + 2 * AROUND, R = Math.hypot(b.w, b.h) / 2 + 2 * AROUND;
+  for (const q of copiesOf(it)) for (const o of [-LEN, 0, LEN]) {
+    if (q.u + o + R < u0 || q.u + o - R > u1) continue;
+    let lo = -b.h / 2 - AROUND, hi = -lo;
+    if (Math.abs(Math.sin(q.rot)) < 0.05) { // level: up to the edge when hardly anything would be left there
+      if (q.v + lo - FLAT_V0 < STRIP) lo -= 20;
+      if (FLAT_V1 - q.v - hi < STRIP) hi += 20;
+      if (Math.cos(q.rot) < 0) [lo, hi] = [-hi, -lo];
+    }
+    c.save();
+    c.translate(q.u + o, q.v);
+    c.rotate(q.rot);
+    if (it.slant) c.transform(1, 0, SLANT, 1, 0, 0);
+    c.fillStyle = ink[0];
+    c.beginPath();
+    c.roundRect(-w / 2, lo, w, hi - lo, 2.5);
+    c.fill();
+    c.restore();
+  }
+}
+export function drawItems(c, art, ink, u0, u1) {
+  if (!art.items.length) return;
+  c.save();
+  c.beginPath();
+  c.rect(u0 - 5, FLAT_V0, u1 - u0 + 10, FLAT_V1 - FLAT_V0);
+  c.clip();
+  if (isClear(art)) for (const it of art.items) clearBox(c, it, ink, u0, u1);
+  for (const it of art.items) drawBox(c, it, art, ink, u0, u1);
+  c.restore();
+}
+function drawBox(c, it, art, ink, u0, u1) {
+  const b = boxOf(it), R = Math.hypot(b.w, b.h) / 2 + 1;
+  for (const q of copiesOf(it)) for (const o of [-LEN, 0, LEN]) {
+    if (q.u + o + R < u0 || q.u + o - R > u1) continue;
+    c.save();
+    c.translate(q.u + o, q.v);
+    c.rotate(q.rot);
+    c.scale(1, -1);
+    c.fillStyle = ink[it.color];
+    drawWord(c, it);
+    c.restore();
+  }
+}
+// The parts an item touches.
+export function partsOf(it) {
+  const s = new Set(), add = (a, b) => { for (let u = a - 2; ; u = Math.min(b + 2, u + PART_LEN / 2)) { s.add(partAt(u)); if (u >= b + 2) break; } };
+  const b = boxOf(it), R = Math.hypot(b.w, b.h) / 2; for (const q of copiesOf(it)) add(q.u - R, q.u + R);
+  return s;
+}
+
+// The flat front of one part in pure colors, px pixels per mm; soft edges say how much of a pixel each color covers.
+export function sharesOf(art, k, px) {
+  const w = Math.round((PART_LEN + 2 * PAD) * px), h = Math.floor((FLAT_V1 - FLAT_V0) * px), mid = midOf(k);
+  work ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  work.canvas.width = w; work.canvas.height = h;
+  work.setTransform(px, 0, 0, px, w / 2 - mid * px, -FLAT_V0 * px);
+  const u0 = mid - w / 2 / px, u1 = mid + w / 2 / px;
+  drawPattern(work, art, PURE, u0, u1);
+  drawItems(work, art, PURE, u0, u1);
+  return { data: work.getImageData(0, 0, w, h).data, w, h };
+}
+
+const PURE = ["#000000", "#ff0000", "#00ff00", "#0000ff"];
+let work;
+// One part as filament numbers. px = pixels per mm; only for the estimate.
+export function labelsOf(art, k, px) {
+  const w = Math.round((PART_LEN + 2 * PAD) * px), h = Math.ceil(BAND * px), mid = midOf(k);
+  work ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  work.canvas.width = w; work.canvas.height = h;
+  work.setTransform(px, 0, 0, px, w / 2 - mid * px, 0);
+  const u0 = mid - w / 2 / px, u1 = mid + w / 2 / px;
+  drawPattern(work, art, PURE, u0, u1);
+  drawItems(work, art, PURE, u0, u1);
+  const d = work.getImageData(0, 0, w, h).data, L = new Uint8Array(w * h);
+  // soft edges are a mix of two of the pure colors: the bigger share wins
+  for (let i = 0; i < L.length; i++) {
+    const r = d[4 * i], g = d[4 * i + 1], b = d[4 * i + 2], k0 = 255 - r - g - b;
+    L[i] = k0 >= r && k0 >= g && k0 >= b ? 0 : r >= g && r >= b ? 1 : g >= b ? 2 : 3;
+  }
+  return { L, w, h };
+}

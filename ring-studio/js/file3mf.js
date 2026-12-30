@@ -1,0 +1,83 @@
+// Writes the Bambu Studio / OrcaSlicer project: the 12 painted parts on two plates, front face down,
+// with the print settings of the ring and one filament per color.
+
+import { zipSync, strToU8 } from "../vendor/fflate.module.js";
+
+import { ARMS, arms } from "./ring.js";
+
+const BED = 256, STEP = BED * 1.2;
+// Six parts per plate, stacked like bowls; the room behind them is for the prime tower.
+export const PLATES = [[0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11]];
+const PITCH = 29.2, FRONT = 5;      // mm from part to part / from the front edge of the bed
+const TOWER = [205, 199], TOWER_FINE = [194, 196]; // prime tower, front left corner; with a 0.2 mm nozzle it is up to 54 mm wide
+export const placeOf = (k) => {
+  const p = PLATES.findIndex((l) => l.includes(k)), i = PLATES[p].indexOf(k);
+  return { plate: p, x: BED / 2 - 0.4 + p * STEP, y: FRONT + i * PITCH };
+};
+const clock = (k) => (ARMS[arms].turn ? `${String(k || 12).padStart(2, "0")}:30` : `${String(k || 12).padStart(2, "0")} o'clock`);
+export const partName = (k, leg) => clock(k) + (leg ? " (camera arm)" : "");
+
+const num = (x) => String(Math.round(x * 1e5) / 1e5).replace(/^-0$/, "0");
+const RELS = `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
+const TYPES = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>`;
+
+function settingsFor(tpl, colors, fine) {
+  const n = colors.length, s = structuredClone(fine ? { ...tpl.settings, ...tpl.fine } : tpl.settings);
+  for (const k of tpl.perFilament) s[k] = Array.from({ length: n }, () => s[k]).flat();
+  s.filament_colour = colors.map((c) => c.toUpperCase());
+  for (const k of ["filament_multi_colour", "filament_colour_type"]) if (s[k]) s[k] = k === "filament_multi_colour" ? [...s.filament_colour] : Array(n).fill("0");
+  s.filament_self_index = Array.from({ length: n * tpl.variants }, (_, i) => String(Math.floor(i / tpl.variants) + 1));
+  for (const k of ["different_settings_to_system", "inherits_group"]) s[k] = [s[k][0], ...Array(n).fill(""), s[k].at(-1)];
+  s.flush_volumes_matrix = Array.from({ length: n * n }, (_, i) => {
+    const a = Math.floor(i / n), b = i % n;
+    return a === b ? "0" : String(flush(colors[a], colors[b]));
+  });
+  s.flush_volumes_vector = Array(2 * n).fill("140");
+  s.enable_prime_tower = n > 1 ? "1" : "0";
+  s.wipe_tower_x = PLATES.map(() => String((fine ? TOWER_FINE : TOWER)[0]));
+  s.wipe_tower_y = PLATES.map(() => String((fine ? TOWER_FINE : TOWER)[1]));
+  return s;
+}
+// mm3 to purge when changing from one color to another: dark to light needs much more than light to dark.
+function flush(from, to) {
+  const lum = (h) => [1, 3, 5].reduce((s, i, k) => s + parseInt(h.slice(i, i + 2), 16) * [0.299, 0.587, 0.114][k], 0) / 255;
+  const a = lum(from), b = lum(to);
+  return Math.round(b > a ? 200 + 420 * (b - a) : 160 + 60 * (a - b));
+}
+
+// fine: for a 0.2 mm nozzle. parts: 12 x {mesh: {pos, tri}, codes: string[], leg}, in clock order from 12 o'clock.
+export function build3mf(parts, colors, tpl, fine = false, title = "IT2 ring") {
+  const files = [], add = (s) => files.push(strToU8(s));
+  add(`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-${tpl.settings.version}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">${title}</metadata><resources>`);
+  let items = "", objects = "";
+  const inst = PLATES.map(() => "");
+  parts.forEach(({ mesh, codes, leg }, k) => {
+    const id = k + 1, at = placeOf(k), name = partName(k, leg).replace("'", "&apos;");
+    let lo = Infinity, out = [];
+    const flushOut = () => (add(out.join("")), (out = []));
+    for (let i = 1; i < mesh.pos.length; i += 3) lo = Math.min(lo, mesh.pos[i]);
+    out.push(`<object id="${id}" type="model" name="${name}"><mesh><vertices>`);
+    for (let i = 0; i < mesh.pos.length; i += 3) out.push(`<vertex x="${num(mesh.pos[i])}" y="${num(mesh.pos[i + 1] - lo)}" z="${num(mesh.pos[i + 2])}"/>`);
+    out.push("</vertices><triangles>");
+    for (let t = 0; t < codes.length; t++) {
+      out.push(`<triangle v1="${mesh.tri[3 * t]}" v2="${mesh.tri[3 * t + 1]}" v3="${mesh.tri[3 * t + 2]}"${codes[t] ? ` paint_color="${codes[t]}"` : ""}/>`);
+      if (out.length > 5000) flushOut();
+    }
+    out.push("</triangles></mesh></object>");
+    flushOut();
+    items += `<item objectid="${id}" transform="1 0 0 0 1 0 0 0 1 ${num(at.x)} ${num(at.y)} 0" printable="1"/>`;
+    objects += `<object id="${id}"><metadata key="name" value="${name}"/><metadata key="extruder" value="1"/></object>`;
+    inst[at.plate] += `<model_instance><metadata key="object_id" value="${id}"/><metadata key="instance_id" value="0"/><metadata key="identify_id" value="${100 + 11 * id}"/></model_instance>`;
+  });
+  add(`</resources><build>${items}</build></model>`);
+  const model = new Uint8Array(files.reduce((s, f) => s + f.length, 0));
+  files.reduce((o, f) => (model.set(f, o), o + f.length), 0);
+  const plates = PLATES.map((l, i) => `<plate><metadata key="plater_id" value="${i + 1}"/><metadata key="plater_name" value="${clock(l[0]).replace(" o'clock", "")} to ${clock(l.at(-1)).replace("'", "&apos;")}"/><metadata key="locked" value="false"/>${inst[i]}</plate>`).join("");
+  return zipSync({
+    "[Content_Types].xml": strToU8(TYPES),
+    "_rels/.rels": strToU8(RELS),
+    "3D/3dmodel.model": model,
+    "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${objects}${plates}</config>`),
+    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine), null, 1)),
+  }, { level: 6 });
+}
