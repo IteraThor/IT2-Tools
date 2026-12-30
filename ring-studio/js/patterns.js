@@ -66,20 +66,11 @@ function field(g, name, make) {
   }
   return f;
 }
-// steepness per mm at every grid point; between them it is blended, or thin lines break into teeth where it is nearly flat
-function steepness(f) {
-  const { w, h, d } = f, s = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const up = Math.min(h - 1, y + 1), dn = Math.max(0, y - 1), r = x + 1 === w ? 0 : x + 1, l = x ? x - 1 : w - 1;
-    s[y * w + x] = Math.hypot((d[y * w + r] - d[y * w + l]) / 2, (d[up * w + x] - d[dn * w + x]) / (up - dn)) / STEP;
-  }
-  return s;
-}
-// paint pixel by pixel: label(value, steepness per mm, u, v) returns an ink or -1
-function raster(g, f, label, slope = false) {
+// paint pixel by pixel: label(value, u, v) returns an ink or -1
+function raster(g, f, label) {
   const { canvas } = g.c, w = canvas.width, h = canvas.height, m = g.c.getTransform(), img = g.c.getImageData(0, 0, w, h), px = new Uint32Array(img.data.buffer);
   const col = g.ink.map((c) => { const n = parseInt(c.slice(1), 16); return (0xff000000 | ((n & 255) << 16) | (n & 0xff00) | (n >> 16)) >>> 0; });
-  const k = f.w / g.L, U = new Float64Array(w), S = slope ? (f.s ||= steepness(f)) : null;
+  const k = f.w / g.L, U = new Float64Array(w);
   for (let x = 0; x < w; x++) U[x] = (x + 0.5 - m.e) / m.a;
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5 - m.f) / m.d;
@@ -89,9 +80,7 @@ function raster(g, f, label, slope = false) {
       const fx = mod(U[x] * k, f.w), x0 = Math.floor(fx), tx = fx - x0, x1 = x0 + 1 === f.w ? 0 : x0 + 1;
       const a = f.d[y0 * f.w + x0], b = f.d[y0 * f.w + x1], c = f.d[(y0 + 1) * f.w + x0], d = f.d[(y0 + 1) * f.w + x1];
       const val = a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
-      let s = 0;
-      if (S) { const p = S[y0 * f.w + x0], q = S[y0 * f.w + x1], i = S[(y0 + 1) * f.w + x0], j = S[(y0 + 1) * f.w + x1]; s = p + (q - p) * tx + (i - p) * ty + (p - q - i + j) * tx * ty; }
-      const o = label(val, s, U[x], v);
+      const o = label(val, U[x], v);
       if (o >= 0) px[y * w + x] = col[o];
     }
   }
@@ -103,49 +92,10 @@ const fractal = (g, size, salt, oct = 2) => {
 };
 
 const list = {
-  blocks: ["Blocks", (g) => {
-    const rows = g.z > 1.35 ? 1 : 2, t = g.W / rows;
-    // all grounds first, so that no ground cuts into a neighbor's shape
-    for (const ground of [true, false]) around(g, t, (i, u, p) => {
-      for (let r = 0; r < rows; r++) {
-        const a = rnd(g, i * 7 + r, 1), v = g.v0 + r * t, bg = Math.floor(rnd(g, i * 7 + r, 2) * 4), fg = (bg + 1 + Math.floor(rnd(g, i * 7 + r, 3) * 3)) % 4, turn = Math.floor(rnd(g, i * 7 + r, 4) * 4), c = g.c;
-        if (ground) { fill(g, bg, (c) => c.rect(u, v, p, t)); continue; }
-        c.save();
-        c.translate(u + p / 2, v + t / 2);
-        c.rotate((turn * Math.PI) / 2);
-        c.scale(p / t, 1);
-        const h = t / 2;
-        if (a < 0.26) fill(g, fg, (c) => { c.moveTo(-h, -h); c.arc(-h, -h, t, 0, Math.PI / 2); });
-        else if (a < 0.44) fill(g, fg, (c) => c.arc(0, -h, h, 0, Math.PI));
-        else if (a < 0.56) fill(g, fg, (c) => c.arc(0, 0, h * 0.62, 0, TAU));
-        else if (a < 0.72) fill(g, fg, (c) => poly(c, [[-h, -h], [h, -h], [-h, h]]));
-        else if (a < 0.86) for (let q = 0; q < 3; q++) fill(g, q % 2 ? bg : fg, (c) => { c.moveTo(-h, -h); c.arc(-h, -h, t * (1 - q * 0.3), 0, Math.PI / 2); });
-        else for (let q = 0; q < 3; q++) fill(g, fg, (c) => c.rect(-h, -h + (t * (2 * q + 0.5)) / 6, t, t / 6));
-        c.restore();
-      }
-    });
-  }],
   liquid: ["Liquid", (g) => {
     const f = field(g, "liquid", () => { const a = fractal(g, 90 * g.s, 1), b = fractal(g, 60 * g.s, 2, 1); return (u, v) => { const w = b(u, v) * 26 * g.s; return a(u + w, v * 1.15 + w * 0.6); }; });
     const seq = [0, 1, 0, 2, 1, 0, 3, 0, 1, 2];
     raster(g, f, (x) => seq[mod(Math.floor((x + 1.6) * 9), seq.length)]);
-  }],
-  flames: ["Flames", (g) => {
-    [[1, 1, 21, 1], [2, 0.7, 17, 2], [3, 0.42, 13, 3]].forEach(([ink, high, len, salt]) => fill(g, ink, (c) => {
-      c.moveTo(g.u0 - 60, g.v0 - 2);
-      around(g, len * g.s, (i, u, p) => {
-        const h = g.W * high * (0.5 + 0.48 * rnd(g, i, salt)), lean = p * (0.5 + 0.5 * rnd(g, i, salt + 9)), v = g.v0 + g.W * high * 0.06;
-        c.lineTo(u, v);
-        c.bezierCurveTo(u + p * 0.02, v + h * 0.45, u + p * 0.62, v + h * 0.4, u + lean + p * 0.35, v + h);
-        c.bezierCurveTo(u + p * 0.86 + lean * 0.12, v + h * 0.55, u + p * 0.66, v + h * 0.28, u + p, v);
-      }, 60);
-      c.lineTo(g.u1 + 60, g.v0 - 2);
-      c.closePath();
-    }));
-  }],
-  topo: ["Contours", (g) => {
-    const f = field(g, "topo", () => fractal(g, 62 * g.s, 5)), many = Math.min(8, Math.max(3, Math.round(9.5 * g.s))); // small hills: fewer lines, so that they do not run together
-    raster(g, f, (x, s) => { const q = x * many + 40, n = Math.round(q), d = Math.abs(q - n) / many / Math.max(s, 0.004); return d < (n % 4 ? 0.45 : 0.75) ? (n % 4 ? 1 : 2) : -1; }, true);
   }],
   segments: ["Segments", (g) => {
     const p = g.L / 20, e = Math.min(5, g.W * 0.2);
@@ -174,81 +124,6 @@ const list = {
       c.restore();
     }
   }],
-  coral: ["Coral", (g) => {
-    const f = field(g, "coral", () => {
-      const lam = 10.5 * g.s, N = 26, k = TAU / lam, q = Array.from({ length: N }, (_, i) => { const a = (Math.PI * (i + rnd(g, i, 1))) / N; return [Math.round((Math.cos(a) * k * g.L) / TAU) * (TAU / g.L), Math.sin(a) * k, rnd(g, i, 2) * TAU]; });
-      return (u, v) => { let s = 0; for (const [a, b, c] of q) s += Math.cos(a * u + b * v + c); return s / Math.sqrt(N); };
-    });
-    raster(g, f, (x) => (x > 0.06 ? 1 : -1));
-  }],
-  drip: ["Drip", (g) => {
-    const layer = (ink, len, base, deep, salt) => fill(g, ink, (c) => {
-      c.rect(g.u0 - 5, g.v1 - base * g.W, g.u1 - g.u0 + 10, base * g.W + 2);
-      around(g, len * g.s, (i, u, p) => {
-        const r = p * (0.24 + 0.16 * rnd(g, i, salt)), d = g.W * (base + deep * rnd(g, i, salt + 1) ** 1.6), m = u + p / 2, v = g.v1 - d;
-        c.moveTo(m - r, g.v1); c.lineTo(m - r, v); c.arc(m, v, r, Math.PI, 0, false); c.lineTo(m + r, g.v1); c.closePath();
-        c.rect(m - r, v, 2 * r, d);
-        if (rnd(g, i, salt + 2) > 0.8) { c.moveTo(m + r * 0.6, v - r * 2.4); c.arc(m, v - r * 2.4, r * 0.6, 0, TAU); }
-      }, 30);
-    });
-    layer(3, 13, 0.3, 0.62, 21);
-    layer(2, 11, 0.22, 0.5, 11);
-    layer(1, 9, 0.14, 0.4, 1);
-  }],
-  waves: ["Waves", (g) => {
-    const r = 13.5 * g.s, h = r * 0.52, rows = Math.ceil((g.W + r) / h) + 1;
-    for (let q = rows; q >= -1; q--) around(g, r * 2, (i, u, p) => {
-      const x = u + (mod(q, 2) ? p / 2 : 0), v = g.v0 + q * h - r * 0.5, R = p / 2;
-      [[1, 1], [0.8, 0], [0.62, 2], [0.42, 0], [0.24, 1]].forEach(([k, ink]) => fill(g, ink, (c) => c.arc(x, v, R * k, 0, TAU)));
-    }, r * 2);
-  }],
-  speed: ["Speed", (g) => {
-    const rows = Math.min(6, Math.max(3, Math.round(5 / g.z))), t = g.W / rows, r = t * 0.36;
-    for (let q = 0; q < rows; q++) {
-      const v = g.v0 + (q + 0.5) * t, n = 26 + Math.floor(rnd(g, q, 5) * 14), cuts = [];
-      let x = rnd(g, q, 6) * 60;
-      const sum = Array.from({ length: n }, (_, i) => 0.25 + rnd(g, q * 97 + i, 7) ** 2), k = g.L / sum.reduce((a, b) => a + b, 0);
-      sum.forEach((l, i) => { cuts.push([x, l * k, i]); x += l * k; });
-      for (const [a, l, i] of cuts) for (const o of [0, -g.L]) {
-        const s = a + o, ink = Math.floor(rnd(g, q * 97 + i, 8) * 4.6) % 4;
-        if (!ink || s > g.u1 + 5 || s + l < g.u0 - 5) continue;
-        fill(g, ink, (c) => c.roundRect(s + 1.2, v - r, Math.max(2 * r, l - 2.4), 2 * r, r));
-      }
-    }
-  }],
-  shards: ["Shards", (g) => {
-    const rows = g.z > 1.3 ? 1 : 2, t = g.W / rows;
-    const at = (i, r, n, p) => [i * p + (rnd(g, mod(i, n) * 11 + r, 1) - 0.5) * p * 0.75 + (r % 2 ? p / 2 : 0), g.v0 + r * t + (r === 0 ? -1 : r === rows ? 1 : (rnd(g, mod(i, n) * 11 + r, 2) - 0.5) * t * 0.7)];
-    around(g, 21 * g.s, (i, u, p, n) => {
-      const I = Math.round(u / p);
-      for (let r = 0; r < rows; r++) {
-        const a = at(I, r, n, p), b = at(I + 1, r, n, p), c0 = at(I, r + 1, n, p), d = at(I + 1, r + 1, n, p), odd = r % 2;
-        const tri = odd ? [[a, b, d], [a, d, c0]] : [[a, b, c0], [b, d, c0]];
-        tri.forEach((q, j) => { const ink = Math.floor(rnd(g, i * 23 + r * 2 + j, 3) * 4); g.c.strokeStyle = g.ink[ink]; g.c.lineWidth = 0.12; fill(g, ink, (c) => poly(c, q)); g.c.stroke(); });
-      }
-    }, 60);
-  }],
-  halftone: ["Halftone", (g) => {
-    const t = Math.max(2.9, 4.7 * g.s), n = Math.round(g.L / t), p = g.L / n, waves = 9 + Math.floor(rnd(g, 0, 1) * 5), ph = rnd(g, 1, 1) * TAU;
-    for (let r = -1; r * p * 0.5 < g.W + p; r++) around(g, t, (i, u) => {
-      const x = u + (mod(r, 2) ? p / 2 : 0), v = g.v0 + r * p * 0.5, h = (v - g.v0) / g.W, k = h + 0.33 * Math.sin((x / g.L) * TAU * waves + ph), full = p * 0.56, apart = (p * Math.SQRT1_2 - 0.6) / 2;
-      let R = full * Math.min(1, Math.max(0, k));
-      if (R > apart) R = R < p * 0.42 ? apart : full; // 0.6 mm between dots, or none
-      if (R > 0.45) fill(g, k > 0.98 ? 2 : 1, (c) => c.arc(x, v, R, 0, TAU));
-    }, t);
-  }],
-  tally: ["Tally", (g) => {
-    const h = g.W * 0.62, c = g.c, mid = (g.v0 + g.v1) / 2;
-    c.lineCap = "round";
-    around(g, 33 * g.s, (i, u, p) => {
-      const j = (q, a) => (rnd(g, i * 13 + q, a) - 0.5) * 2, w = p * 0.72, H = Math.min(h, h * g.s ** 0.5), line = (a, b, d, e) => { c.beginPath(); c.moveTo(a, b); c.quadraticCurveTo((a + d) / 2 + j(9, 5), (b + e) / 2, d, e); c.stroke(); };
-      c.lineWidth = 2.1 * Math.min(1.5, g.s ** 0.6);
-      c.strokeStyle = g.ink[1];
-      for (let q = 0; q < 4; q++) { const x = u + p * 0.16 + (w * 0.92 * q) / 3; line(x + j(q, 1) * 0.7, mid - H / 2 + j(q, 2) * 1.6, x + j(q, 3) * 1.3 + 1, mid + H / 2 + j(q, 4) * 1.6); }
-      c.strokeStyle = g.ink[rnd(g, i, 6) > 0.75 ? 3 : 2];
-      line(u + p * 0.06, mid - H * 0.3 + j(7, 1) * 2, u + p * 0.94, mid + H * 0.32 + j(8, 1) * 2);
-    }, 40);
-  }],
   braid: ["Braid", (g) => {
     const c = g.c, mid = (g.v0 + g.v1) / 2, A = g.W * 0.36;
     around(g, 92 * g.s, (i, u, p) => {
@@ -265,20 +140,6 @@ const list = {
       });
     }, 10);
   }],
-  camo: ["Camo", (g) => {
-    [[1, 0.05], [2, 0.2], [3, 0.34]].forEach(([ink, t]) => {
-      const f = field(g, "camo" + ink, () => { const a = fractal(g, 34 * g.s, ink * 5, 2); return (u, v) => a(u, v * 1.5); });
-      raster(g, f, (x) => (x > t ? ink : -1));
-    });
-  }],
-  bolts: ["Bolts", (g) => {
-    const shape = [[0.18, 1], [0.62, 1], [0.46, 0.6], [0.8, 0.6], [0.22, 0], [0.36, 0.44], [0.06, 0.44]], h = g.W * 0.9, v = g.v0 + g.W * 0.05;
-    around(g, 27 * g.s, (i, u, p) => {
-      const w = Math.min(p * 1.05, h * 1.1), flip = i % 2, at = (dx, dy) => shape.map(([x, y]) => [u + (p - w) / 2 + x * w + dx, flip ? v + h - y * h - dy : v + y * h + dy]);
-      fill(g, 3, (c) => poly(c, at(1.4, -0.7)));
-      fill(g, flip ? 2 : 1, (c) => poly(c, at(0, 0)));
-    }, 30, 2);
-  }],
   pixels: ["Pixels", (g) => {
     const rows = Math.round(6 / g.z), t = g.W / rows, wave = 3 + Math.floor(rnd(g, 1, 9) * 3), B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
     around(g, t, (i, u, p, n) => {
@@ -287,31 +148,6 @@ const list = {
         if (ink) fill(g, ink, (c) => c.rect(u - 0.03, g.v0 + r * t - 0.03, p + 0.06, t + 0.06));
       }
     }, 0, 4);
-  }],
-  confetti: ["Confetti", (g) => {
-    const c = g.c, t = 12.5 * g.s, rows = Math.max(2, Math.round(g.W / t)), h = g.W / rows;
-    c.lineCap = c.lineJoin = "round";
-    around(g, t, (i, u, p) => {
-      for (let r = 0; r < rows; r++) {
-        const q = i * 5 + r, k = rnd(g, q, 1), ink = 1 + Math.floor(rnd(g, q, 2) * 3), z = Math.min(p, h) * 0.34;
-        c.save();
-        c.translate(u + p / 2 + (rnd(g, q, 3) - 0.5) * p * 0.4, g.v0 + (r + 0.5) * h + (rnd(g, q, 4) - 0.5) * h * 0.3);
-        c.rotate(rnd(g, q, 5) * TAU);
-        c.strokeStyle = g.ink[ink];
-        c.lineWidth = Math.max(1.3, z * 0.42);
-        if (k < 0.24) fill(g, ink, (c) => c.arc(0, 0, z * 0.7, 0, TAU));
-        else if (k < 0.46) { c.beginPath(); for (let a = -3; a <= 3; a += 0.25) c.lineTo((a * z) / 2.4, Math.sin(a * 2.1) * z * 0.42); c.stroke(); }
-        else if (k < 0.64) fill(g, ink, (c) => poly(c, [[0, z], [z * 0.9, -z * 0.6], [-z * 0.9, -z * 0.6]]));
-        else if (k < 0.82) { c.beginPath(); c.moveTo(-z, 0); c.lineTo(z, 0); c.stroke(); }
-        else { c.beginPath(); c.arc(0, 0, z * 0.72, 0, TAU); c.stroke(); }
-        c.restore();
-      }
-    }, t);
-  }],
-  race: ["Race", (g) => {
-    const rows = g.z > 1.2 ? 2 : 3, e = g.W * 0.13, t = (g.W - 2 * e - 3) / rows;
-    fill(g, 2, (c) => { c.rect(g.u0, g.v0, g.u1 - g.u0, e); c.rect(g.u0, g.v1 - e, g.u1 - g.u0, e); });
-    around(g, t, (i, u, p) => { for (let r = 0; r < rows; r++) if ((i + r) % 2) fill(g, 1, (c) => c.rect(u - 0.02, g.v0 + e + 1.5 + r * t - 0.02, p + 0.04, t + 0.04)); }, 0, 2);
   }],
   cracks: ["Cracks", (g) => {
     const f = field(g, "cracks", () => {
@@ -324,7 +160,7 @@ const list = {
       };
     });
     const w = noise(g.seed + 5, 90);
-    raster(g, f, (x, s, u, v) => (x < 1.5 + 1.5 * Math.max(0, w((u / g.L) * 90, v / 25)) ? 1 : -1));
+    raster(g, f, (x, u, v) => (x < 1.5 + 1.5 * Math.max(0, w((u / g.L) * 90, v / 25)) ? 1 : -1));
   }],
 };
 
@@ -440,11 +276,6 @@ const calm = {
       for (let i = 0; i < n; i++) line(g, 1, mid(g), w, a + i * p + (i ? 1.6 : 0), a + (i + 1) * p - (i < n - 1 ? 1.6 : 0));
     });
   }, [BLACK, GOLD, WHITE, GRAPHITE], [["IT2", "Anton", 0, 11, 1], ["GAME ON", "Anton", 6, 9, 1]]],
-  ticks: ["Ticks", (g) => around(g, 3.3 * g.z, (i, u, p) => {
-    // only on the two sides, like brackets around the board
-    const x = u + p / 2, side = Math.abs(Math.sin((x / g.L) * TAU));
-    if (side > 0.55 && free(g, x, 7)) for (const s of [-1, 1]) fill(g, 1, (c) => c.rect(x - p * 0.19, mid(g) + s * 3 - 2, p * 0.38, 4));
-  }), ["#E3E4E3", "#3C3E42", "#151515", RED], [["IT2", "Righteous", 0, 11, 2], ["GAME ON", "Righteous", 6, 10.5, 2]]],
   wings: ["Wings", (g) => {
     for (const h of [2, 4, 8, 10]) near(g, (o) => {
       const m = hour(g, h) + o, up = h === 2 || h === 8 ? 1 : -1;
@@ -461,28 +292,10 @@ const calm = {
       bar(g, rnd(g, k, 3) > 0.93 ? 1 : 3, (a + b) / 2 + (r - 1.5) * lean, b - a, lean, v, v + t);
     }, 20);
   }, [BLACK, RED, WHITE, "#4A4D52"], [["IT2", "Russo One", 0, 10.5, 2], ["180", "Russo One", 6, 10.5, 2]]],
-  hex: ["Hex", (g) => {
-    const n = Math.round(g.L / (7.4 * g.z)), p = g.L / n, r = p / Math.sqrt(3), c = g.c, F = noise(g.seed + 3, 20);
-    c.lineJoin = "round";
-    const six = (x, y, k) => { c.beginPath(); for (let q = 0; q < 6; q++) c.lineTo(x + r * k * Math.sin((q * TAU) / 6), y + r * k * Math.cos((q * TAU) / 6)); c.closePath(); };
-    for (let q = -3; q <= 3; q++) around(g, p, (i, u) => {
-      const x = u + (mod(q, 2) ? p / 2 : 0), y = mid(g) + q * r * 1.5, k = i * 9 + q + 3;
-      if (!free(g, x, 7) || F((mod(x, g.L) / g.L) * 20, y / 40) + (rnd(g, k, 2) - 0.5) * 0.7 < 0.02) return;
-      c.strokeStyle = g.ink[3];
-      c.lineWidth = 0.9;
-      six(x, y, 1);
-      c.stroke();
-      if (rnd(g, k, 4) > 0.95) { c.fillStyle = g.ink[1]; six(x, y, 0.55); c.fill(); }
-    }, p);
-  }, [BLACK, "#22B8E0", WHITE, "#4A4D52"], [["IT2", "Righteous", 0, 9.5, 2]]],
   dial: ["Dial", (g) => around(g, g.L / 60, (i, u) => {
     const big = i % 5 === 0;
     if (free(g, u, 4)) fill(g, big ? 1 : 2, (c) => c.rect(u - (big ? 1 : 0.5) * Math.max(0.8, g.z), g.v1 - (big ? 8 : 4) - 1.5, (big ? 2 : 1) * Math.max(0.8, g.z), big ? 8 : 4));
   }), [BLACK, "#FF5B1F", WHITE, GRAPHITE], [["IT2", "Righteous", 0, 9.5, 2]]],
-  frame: ["Frame", (g) => {
-    const w = thin(g, 1);
-    for (const v of [g.v0 + 1 + w / 2, g.v1 - 1 - w / 2]) line(g, 1, v, w, g.u0 - 5, g.u1 + 5);
-  }, ["#F4F1EA", BLACK, RED, "#C9CCD0"], [["IT2", "Anton", 0, 9, 1], ["GAME ON", "Anton", 4, 9, 2], ["GAME ON", "Anton", 8, 9, 2]]],
 };
 const LOUD = ["#151515", "#FF5B1F", "#F3ECDD", "#2B6FE8"];
 const pack = (o, quiet) => Object.entries(o).map(([id, [name, draw, colors = LOUD, words = [], slant = false]]) => ({ id, name, draw, colors, words, slant, quiet }));

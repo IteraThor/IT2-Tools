@@ -1,7 +1,7 @@
 import { createView, TEX_PAD } from "./view.js";
-import { loadParts, LEN, PARTS, PART_LEN, midOf, setArms, BAND, FLAT_V0, FLAT_V1, R0 } from "./ring.js";
+import { loadParts, LEN, PARTS, PART_LEN, midOf, isLeg, setArms, BAND, FLAT_V0, FLAT_V1, R0 } from "./ring.js";
 import { fitWord, forgetFits } from "./fit.js";
-import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isClear, partsOf, forgetFonts } from "./art.js";
+import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isClear, partsOf, lineOf, forgetFonts } from "./art.js";
 import { PATTERNS, PALETTES, CALM } from "./patterns.js";
 import { OWN, isOwn, nameOf, addFont, dropFont, restoreFonts } from "./ownfonts.js";
 import { estimate, usedInks, makeFile } from "./print.js";
@@ -21,7 +21,7 @@ const root = document.documentElement;
 // ---------------------------------------------------------------- what is on the ring
 // own = the person chose the colors, font and slant the same for the letters; gone = hours without a word
 let art = { arms: 3, colors: [...PALETTES[0]], own: false, pattern: null, items: [] };
-const ui = { tool: "pattern", color: 1, sel: null, night: false, fine: false };
+const ui = { tool: "pattern", color: 1, sel: null, copy: 0, night: false, fine: false };
 const KEY = "it2-ring-studio-2";
 const past = [], future = [];
 let saved = JSON.stringify(art), nextId = 1;
@@ -47,7 +47,7 @@ function seat(a = art) {
 // The art with another design on it. A design brings words for some hours of the clock; words the person
 // wrote stay at their hour in the look of the new design, and words that were moved stay as they are.
 function dressed(a, id, pattern = { id, size: 1, seed: 4 }) {
-  const d = design(id), loose = a.items.filter((i) => i.hour === undefined).map((i) => ({ ...i })), mine = a.items.filter((i) => i.mine && i.hour !== undefined), gone = a.gone || [];
+  const d = design(id), loose = a.items.filter((i) => i.hour === undefined).map((i) => ({ ...i, slant: !!d?.slant })), mine = a.items.filter((i) => i.mine && i.hour !== undefined), gone = a.gone || [];
   const far = (u) => loose.every((k) => copiesOf(k).every((q) => Math.abs(wrapU(q.u - u)) > 45));
   seat({ ...a, items: loose });
   const look = d?.words || [], main = look[0], spec = [...look], has = new Set(look.map((w) => w[2]));
@@ -56,7 +56,7 @@ function dressed(a, id, pattern = { id, size: 1, seed: 4 }) {
   for (const [text, font, hour, size, color] of spec.sort((x, y) => first(x) - first(y))) {
     const own = mine.find((m) => m.hour === hour), clock = clockOf(hour, a.arms);
     if (gone.includes(hour) || taken.has(clock)) continue;
-    const it = { id: 1000 + hour, type: "text", text: own?.text ?? text, font: a.font || font, slant: a.slant ?? !!d?.slant, u: 0, v: BAND / 2, size, rot: 0, color, repeat: 1, hour, mine: !!own };
+    const it = { id: 1000 + hour, type: "text", text: own?.text ?? text, font: a.font || font, slant: !!d?.slant, u: 0, v: BAND / 2, size, rot: 0, color, repeat: 1, hour, mine: !!own };
     seat({ ...a, items: [it] });
     if (!far(it.u)) continue;
     taken.add(clock);
@@ -79,11 +79,12 @@ function commit() {
   buttons();
 }
 function travel(from, to) {
+  if (placing) finish();
   if (!from.length) return;
   to.push(saved);
   saved = from.pop();
   art = JSON.parse(saved);
-  if (!selected()) { ui.sel = null; if (ui.tool === "text") ui.tool = null; }
+  if (!selected()) leave();
   store();
   syncArms();
   spools();
@@ -101,8 +102,11 @@ function restore() {
     if (!s?.art?.colors) return;
     art = s.art;
     delete art.flat;
+    delete art.slant;                // was a choice once; now only some designs slant their words
+    for (const i of art.items) i.slant = !!design(art.pattern?.id)?.slant;
     art.items = art.items.filter((i) => i.type === "text"); // older versions had drawings
     for (const i of [art, ...art.items]) if (i.font) i.font = closest(i.font);
+    if (art.pattern && !design(art.pattern.id)) art = dressed(art, null); // a design that is no longer offered: words and colors of the user stay
     nextId = Math.max(0, ...art.items.map((i) => i.id < 1000 ? i.id : 0)) + 1;
     ui.night = !!s.night;
     saved = snapshot();
@@ -114,7 +118,10 @@ function restore() {
 let view, under = [];
 const todo = new Set();
 let trial = null;                    // pattern under the pointer, only shown
-const shown = () => trial || art;
+let placing = null;                  // a word that waits for its place: { it, isNew, fields: free hours, at: the one under the pointer or null }
+let moving = null;                   // a word being dragged: the art gives way to it only once it stays, that keeps it quick
+const shown = () => { const a = trial || art; return moving ? { ...a, moving } : a; };
+function settle() { const it = moving; moving = null; if (it) repaint(partsOf(it)); }
 function paintPartNow(k, patternToo) {
   const { canvas, ctx } = view.paint[k], px = canvas.width / (PART_LEN + 2 * TEX_PAD), mid = midOf(k), a = shown();
   const u0 = mid - PART_LEN / 2 - TEX_PAD, u1 = mid + PART_LEN / 2 + TEX_PAD;
@@ -132,7 +139,7 @@ function paintPartNow(k, patternToo) {
 let patternDirty = false, paintRaf = 0;
 function repaint(parts) {
   for (const k of parts) todo.add(k);
-  if (design(art.pattern?.id)?.quiet) patternDirty = true; // its lines give way to words
+  if (!moving && design(art.pattern?.id)?.quiet) patternDirty = true; // its lines give way to words
   paintRaf ||= requestAnimationFrame(() => {
     paintRaf = 0;
     if (patternDirty) for (let k = 0; k < PARTS; k++) todo.add(k);
@@ -140,6 +147,7 @@ function repaint(parts) {
     todo.clear();
     patternDirty = false;
     view.setBody(shown().colors[0]);
+    view.setArms(art.armColor || shown().colors[0]); // like the ring, until somebody picks a color for them
   });
 }
 function repaintAll() {
@@ -159,8 +167,9 @@ async function syncArms() {
 }
 async function pickArms(n) {
   if (n === art.arms) return;
+  if (placing) finish();
   art = { ...dressed({ ...art, arms: n }, art.pattern?.id ?? null, art.pattern), colors: art.colors };
-  if (!selected()) { ui.sel = null; if (ui.tool === "text") ui.tool = null; }
+  if (!selected()) leave();
   commit();
   await syncArms();
   tray();
@@ -171,7 +180,7 @@ function change(it, props) {
   const before = partsOf(it);
   Object.assign(it, props);
   if ("text" in props) { it.mine = true; seat(); }
-  else if ("u" in props) { delete it.hour; delete it.at; it.off = it.open = 0; }  // moved by hand: stays where it is put
+  else if ("u" in props) { if (it.hour !== undefined) (art.gone ||= []).push(it.hour); delete it.hour; delete it.at; it.off = it.open = 0; }  // moved by hand: stays where it is put
   else if ("size" in props || "repeat" in props) { if (it.hour !== undefined) it.at = clockOf(it.hour, art.arms); delete it.hour; seat(); } // out of the design's hands now
   repaint([...before, ...partsOf(it)]);
 }
@@ -223,34 +232,40 @@ function setColor(i, c) {
   spools();
   chips();
 }
-function openPicker(i) {
+// i: one of the ring's filaments, or null for the camera arms: those only change in the picture. at: where the click was
+function openPicker(i, at) {
   closePops("picker");
-  const box = $("picker"), own = el("input", { type: "color", value: art.colors[i], oninput: () => setColor(i, own.value), onchange: () => { commit(); openPicker(i); } });
+  const box = $("picker"), arms = i === null, now = arms ? art.armColor || art.colors[0] : art.colors[i], set = (c) => { if (arms) { art.armColor = c; view.setArms(c); } else setColor(i, c); };
+  const own = el("input", { type: "color", value: now, oninput: () => set(own.value), onchange: () => { commit(); openPicker(i, at); } });
   box.replaceChildren(
-    el("div", { className: "colors" }, ...FILAMENTS.map(([n, c]) => el("button", { title: n, "aria-label": n, "aria-pressed": String(c.toLowerCase() === art.colors[i].toLowerCase()), style: `background:${c}`, onclick: () => { setColor(i, c); commit(); openPicker(i); } }))),
-    el("label", { className: "own" }, own, "Your own color"));
+    ...(arms ? [el("p", {}, el("b", { textContent: "Camera arms" }), el("span", { textContent: "Only a preview" }))] : []),
+    el("div", { className: "colors" }, ...FILAMENTS.map(([n, c]) => el("button", { title: n, "aria-label": n, "aria-pressed": String(c.toLowerCase() === now.toLowerCase()), style: `background:${c}`, onclick: () => { set(c); commit(); openPicker(i, at); } }))),
+    el("label", { className: "own" }, own, "Your own color"),
+    ...(arms && art.armColor ? [el("button", { className: "same", textContent: "Same as the ring", onclick: () => { delete art.armColor; view.setArms(art.colors[0]); commit(); openPicker(i, at); } })] : []));
   box.hidden = false;
+  if (arms) {                        // beside the arm that was clicked, towards the side with more room
+    const w = box.offsetWidth, h = box.offsetHeight;
+    box.style.left = `${innerWidth <= 560 ? (innerWidth - w) / 2 : clamp(at.x < innerWidth / 2 ? at.x - w - 140 : at.x + 90, 12, innerWidth - w - 12)}px`;
+    box.style.top = `${innerWidth <= 560 ? innerHeight - h - 12 : clamp(at.y - h / 2, 70, Math.max(70, $("low").getBoundingClientRect().top - h - 12))}px`;
+    return;
+  }
   const b = $("spools").children[i].getBoundingClientRect(), w = box.offsetWidth;
   box.style.left = `${clamp(b.left + b.width / 2 - w / 2, 12, innerWidth - w - 12)}px`;
   box.style.top = `${b.top - box.offsetHeight - 16}px`;
 }
 function closePops(keep) {
   if (keep !== "picker") $("picker").hidden = true;
+  if (keep !== "fonts" && !$("fonts").hidden) { $("fonts").hidden = true; room(); }
+  if (keep !== "spot" && !$("spot").hidden) { $("spot").hidden = true; room(); }
   if (keep !== "sheet") { $("sheet").hidden = true; $("print").setAttribute("aria-expanded", "false"); }
 }
 
 function setTool(t) {
-  ui.tool = ui.tool === t && t !== "text" ? null : t;
+  // Text: first the words to choose from; pressed again while one is open, back to them
+  ui.tool = ui.tool === t && !(t === "text" && (selected() || placing)) ? null : t;
   closePops();
-  if (ui.tool !== "text" && selected()?.type === "text") ui.sel = null;
-  if (ui.tool === "text" && selected()?.type !== "text") {
-    const first = wordsAround()[0];
-    if (first) ui.sel = first.id;
-    else addText();
-  }
-  if (selected()?.color !== undefined) ui.color = selected().color;
-  if (selected()) visit(selected().u);
-  else if (!ui.tool || ui.tool === "pattern") zoomTo(0);
+  leave();
+  if (ui.tool !== "text") zoomTo(0);
   tray();
   spools();
   view.wake();
@@ -268,6 +283,69 @@ const stepper = (label, get, set) => {
 const toggle = (label, get, set) => { const b = el("button", { className: "pill", "aria-pressed": String(get()), textContent: label, onclick: () => { set(!get()); b.setAttribute("aria-pressed", String(get())); } }); return b; };
 const PLUS = '<path d="M12 5v14M5 12h14"/>', NEXT = '<path d="M5 12h14M13 6l6 6-6 6"/>', BACK = '<path d="M19 12H5M11 6l-6 6 6 6"/>', BIN = '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7"/>', AGAIN = '<path d="M19 12a7 7 0 1 1-2.2-5.1M19 3.5V8h-4.5"/>';
 
+// the font is the same for all words
+const allWords = (props) => { for (const i of art.items) if (i.type === "text") Object.assign(i, props); Object.assign(art, props); repaintAll(); commit(); tray(); openFonts(); };
+const fontNow = () => (selected() || wordsAround()[0])?.font || "Righteous";
+function isolate(on) { delete art.clear; if (isClear(art) !== on) art.clear = on; repaintAll(); commit(); }
+function fontButton() {
+  const f = fontNow(), b = el("button", { id: "fontbutton", className: "pill", title: "Choose a font", innerHTML: `Font<b></b>${icon('<path d="m7 14 5-5 5 5"/>')}`, onclick: () => ($("fonts").hidden ? openFonts() : closePops()) });
+  b.children[0].textContent = nameOf(f);
+  b.children[0].style.fontFamily = fontCss(f, 1).slice(4);
+  return b;
+}
+function openFonts() {
+  closePops("fonts");
+  const box = $("fonts"), now = fontNow(), s = selected() || wordsAround()[0], text = s?.text.trim().slice(0, 10) || "Text";
+  box.replaceChildren(
+    el("div", { className: "faces" }, ...[...OWN, ...FONTS].map((f) => { const b = el("button", { className: "face", title: nameOf(f), "aria-label": nameOf(f), "aria-pressed": String(now === f), textContent: text, onclick: () => allWords({ font: f }) }); b.style.font = fontCss(f, f === "Press Start 2P" ? 14 : 23); if (s?.slant) b.style.fontStyle = "oblique"; return b; })),
+    el("div", { className: "more" }, isOwn(now) ? el("button", { className: "pill", textContent: "Remove this font", onclick: () => forgetFont(now) }) : null,
+      el("button", { className: "pill", title: "It stays in this browser and is not uploaded", textContent: "Use your own font", onclick: () => $("fontfile").click() })));
+  box.hidden = false;
+  const b = $("fontbutton").getBoundingClientRect(), w = box.offsetWidth;
+  box.style.left = `${clamp(b.left + b.width / 2 - w / 2, 12, innerWidth - w - 12)}px`;
+  box.style.top = `${Math.max(12, b.top - box.offsetHeight - 16)}px`;
+  room();
+}
+
+// Where the chosen word sits: the ring as a clock with its arms, and arrows for small steps as seen on the screen.
+function openSpot(it) {
+  closePops("spot");
+  const box = $("spot"), n = it.repeat || 1, now = () => copyOf(it).u, base = (u) => u - ((ui.copy || 0) * LEN) / n;
+  const hand = el("i", { className: "hand" }), show = () => {
+    hand.style.transform = `rotate(${(now() / LEN) * 360}deg)`;
+    hours.forEach((b, h) => b.setAttribute("aria-pressed", String(Math.abs(wrapU(now() - (LEN * h) / 12)) < (it.at === undefined && it.hour === undefined ? 1.5 : 15)))); // on an hour the joint may move it a little
+  };
+  const arms = Array.from({ length: PARTS }, (_, k) => k).filter(isLeg).map((k) => { const a = el("i", { className: "arm" }); a.style.transform = `rotate(${(midOf(k) / LEN) * 360}deg)`; return a; });
+  const hours = Array.from({ length: 12 }, (_, h) => { const b = el("button", { textContent: h || 12, "aria-label": `${h || 12} o'clock`, onclick: () => { putAt(it, base((LEN * h) / 12), it.v); after(); commit(); } }), a = (h / 12) * 2 * Math.PI; b.style.left = `${50 + 36 * Math.sin(a)}%`; b.style.top = `${50 - 36 * Math.cos(a)}%`; return b; });
+  const after = () => { show(); goTo(it); };
+  // right, up: mm as the word reads
+  const nudge = (right, up) => {
+    const q = copyOf(it), c = Math.cos(q.rot), s = Math.sin(q.rot), room = Math.max(0, (FLAT_V1 - FLAT_V0 - boxOf(it).h) / 2), v = it.v + right * s + up * c;
+    change(it, { u: (base(q.u) + right * c - up * s + 2 * LEN) % LEN, v: clamp(v, Math.min(it.v, BAND / 2 - room), Math.max(it.v, BAND / 2 + room)) });
+    after();
+  };
+  const arrow = (label, d, right, up) => {
+    const b = iconButton(label, d, (e) => { if (!e.detail) { nudge(right, up); commit(); } }); // e.detail 0: keyboard
+    let timer = 0;
+    b.onpointerdown = (e) => { if (e.button) return; b.setPointerCapture(e.pointerId); moving = it; nudge(right, up); timer = setTimeout(() => (timer = setInterval(() => nudge(right, up), 60)), 350); };
+    b.onlostpointercapture = () => { clearTimeout(timer); clearInterval(timer); settle(); commit(); };
+    return b;
+  };
+  box.replaceChildren(
+    el("div", { className: "clock", role: "group", "aria-label": "Hour" }, ...arms, hand, ...hours),
+    el("div", { className: "steps" },
+      el("div", { className: "pad", role: "group", "aria-label": "Small steps" },
+        arrow("Up", '<path d="M12 19V5M6 11l6-6 6 6"/>', 0, 0.25), arrow("Left", BACK, -1, 0),
+        iconButton("Middle of the ring", '<circle cx="12" cy="12" r="2.5"/>', () => { change(it, { u: it.u, v: BAND / 2 }); after(); commit(); }),
+        arrow("Right", NEXT, 1, 0), arrow("Down", '<path d="M12 5v14M6 13l6 6 6-6"/>', 0, -0.25)),
+      el("button", { className: "pill pickspot", textContent: "Pick on the ring", onclick: () => moveText(it) })));
+  box.hidden = false;
+  show();
+  const b = $("spotbutton").getBoundingClientRect(), w = box.offsetWidth;
+  box.style.left = `${clamp(b.left + b.width / 2 - w / 2, 12, innerWidth - w - 12)}px`;
+  box.style.top = `${Math.max(12, b.top - box.offsetHeight - 16)}px`;
+  room();
+}
 function tray() {
   markTools();
   const box = $("tray"), s = selected(), parts = [];
@@ -281,18 +359,23 @@ function tray() {
       el("button", { className: "step next", title: "More designs", onclick: step(1), innerHTML: `<span></span><em> more</em>${icon(NEXT)}` })));
     if (art.pattern) {
       const r = el("input", { type: "range", min: 0.6, max: 1.8, step: 0.05, value: art.pattern.size, "aria-label": "Size", title: "Size", oninput: () => { art.pattern.size = +r.value; repaintAll(); }, onchange: () => { chips(); commit(); } });
-      const chance = !design(art.pattern.id).quiet || ["shift", "hex", "sakura", "seigaiha"].includes(art.pattern.id);
+      const chance = !design(art.pattern.id).quiet || ["shift", "sakura", "seigaiha"].includes(art.pattern.id);
       parts.push(el("div", { className: "bar" }, el("div", { className: "size" }, r), !chance ? null : iconButton("Another version", AGAIN, () => { art.pattern.seed = (Math.random() * 1e6) | 0; repaintAll(); chips(); commit(); })));
     }
+  } else if (placing) {
+    parts.push(el("div", { className: "bar" }, el("span", { className: "say", textContent: matchMedia("(pointer: coarse)").matches ? "Tap a field for your text" : "Click a field for your text" }),
+      el("button", { className: "pill done", textContent: "Cancel", onclick: cancelPlacing })));
   } else if (ui.tool === "text" && s) {
-    const say = () => s.text.trim().slice(0, 12) || "Your text", all = (props) => { for (const i of art.items) if (i.type === "text") Object.assign(i, props); Object.assign(art, props); repaintAll(); commit(); tray(); };
-    const faces = [...OWN, ...FONTS].map((f) => { const b = el("button", { className: "pill face", title: nameOf(f), "aria-label": nameOf(f), "aria-pressed": String(s.font === f), textContent: say(), onclick: () => all({ font: f }) }); b.style.font = fontCss(f, f === "Press Start 2P" ? 12 : 19); b.style.lineHeight = "44px"; if (s.slant) b.style.fontStyle = "oblique"; return b; });
-    const input = el("input", { id: "words", value: s.text, maxLength: 60, placeholder: "Your text", autocomplete: "off", spellcheck: false, "aria-label": "Text on the ring", oninput: () => { change(s, { text: input.value }); for (const b of faces) b.textContent = say(); }, onchange: () => { if (!input.value.trim()) remove(s); commit(); }, onkeydown: (e) => e.key === "Enter" && input.blur() });
+    parts.push(el("div", { className: "bar" }, fontButton(), el("i"),
+      el("span", { className: "tag", textContent: "Copies" }), stepper("Copies around the ring", () => s.repeat, (n) => { change(s, { repeat: n }); ui.copy = 0; commit(); goTo(s); }), el("i"),
+      el("button", { id: "spotbutton", className: "pill short", title: "Choose where the text sits", "aria-label": "Position", innerHTML: `${icon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/>')}<span>Position</span>`, onclick: () => ($("spot").hidden ? openSpot(s) : closePops()) }),
+      el("button", { className: "pill short move", title: "Choose another place on the ring", "aria-label": "Move", innerHTML: `${icon('<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>')}<span>Move</span>`, onclick: () => moveText(s) }), el("button", { className: "pill short", "aria-label": "Delete", innerHTML: `${icon('<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 12.5h9.2L17.5 7M10.2 11v5M13.8 11v5"/>')}<span>Delete</span>`, onclick: () => remove(s) }),
+      el("button", { className: "pill done", textContent: "Done", onclick: finish })));
+  } else if (ui.tool === "text") {
     const list = wordsAround();
-    parts.push(el("div", { className: "bar" }, input, list.length > 1 ? iconButton("Next text", NEXT, () => { const n = list[(list.indexOf(s) + 1) % list.length]; ui.sel = n.id; ui.color = n.color; aim((n.u / LEN) * 2 * Math.PI); tray(); spools(); view.wake(); }) : null, iconButton("Add another text", PLUS, () => { addText(); tray(); spools(); })),
-      el("div", { className: "bar wide faces" }, ...faces),
-      el("div", { className: "bar opts" }, el("button", { className: "pill", title: "Use a font file of your own. It stays in this browser.", textContent: "Your font", onclick: () => $("fontfile").click() }),
-        isOwn(s.font) ? iconButton("Remove this font", BIN, () => forgetFont(s.font)) : null, el("i"), toggle("Slant", () => !!s.slant, (on) => all({ slant: on })), el("i"), toggle("Clear around", () => isClear(art), (on) => { delete art.clear; if (isClear(art) !== on) art.clear = on; repaintAll(); commit(); tray(); }), el("i"), stepper("Repeat around the ring", () => s.repeat, (n) => { change(s, { repeat: n }); commit(); })));
+    parts.push(el("div", { className: "bar wide words" }, ...list.map((w) => { const b = el("button", { className: "pill face", title: "Change this text", textContent: w.text, onclick: () => edit(w) }); b.style.font = fontCss(w.font, w.font === "Press Start 2P" ? 12 : 19); b.style.lineHeight = "44px"; return b; }),
+      el("button", { className: "pill add", innerHTML: `${icon(PLUS)}Add text`, onclick: addText })));
+    if (list.length) parts.push(el("div", { className: "bar" }, fontButton(), el("i"), list.length > 1 ? el("button", { className: "pill", title: "Spread all words evenly around the ring", textContent: "Space evenly", onclick: spreadWords }) : null, toggle("Isolate text", () => isClear(art), isolate)));
   }
   box.replaceChildren(...parts);
   const reel = box.querySelector(".reel"), on = reel?.querySelector('[aria-pressed="true"]');
@@ -305,9 +388,7 @@ function tray() {
   }
   more();
   if (reel) chips();
-  const faces = box.querySelector(".faces"), face = faces?.querySelector('[aria-pressed="true"]');
-  if (face) faces.scrollLeft = face.offsetLeft - faces.offsetLeft - faces.clientWidth / 2 + face.offsetWidth / 2;
-  for (const r of [reel, faces]) r?.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { r.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+  for (const r of [reel, box.querySelector(".words")]) r?.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { r.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
   room();
 }
 // The row of designs always ends in half a design, and its arrows say that there is more, and how much.
@@ -328,8 +409,9 @@ function more() {
 // free space for the ring between the bars
 function room() {
   const low = $("low").getBoundingClientRect();
-  view.goal.room.top = 62;
-  view.goal.room.bottom = innerHeight - low.top + 4;
+  const v = window.visualViewport, keys = v ? Math.max(0, innerHeight - v.height * v.scale) : 0; // on-screen keyboard
+  view.goal.room.top = bare ? 0 : 62;
+  view.goal.room.bottom = bare ? 0 : Math.max(keys, innerHeight - low.top + 4, innerWidth <= 560 && !$("fonts").hidden ? innerHeight - $("fonts").offsetTop : 0, $("spot").hidden ? 0 : innerHeight - $("spot").offsetTop); // the word stays in sight above the fonts
   view.wake();
 }
 
@@ -342,7 +424,7 @@ function chips() {
     const flat = el("canvas", { width: 224, height: 72 }).getContext("2d", { willReadFrequently: true }), px = 72 / (FLAT_V1 - FLAT_V0 + 5);
     for (const b of document.querySelectorAll(".chip")) {
       const id = b.dataset.id || null, a = art.pattern?.id === id ? art : dressed({ ...art, items: [] }, id), u0 = -112 / px, d = design(id);
-      const mid = id === "segments" ? LEN / 40 : id === "wings" ? LEN / 6 : id === "shift" || id === "ticks" || id === "hex" || id === "sakura" || id === "seigaiha" ? LEN / 4 : d?.quiet ? 14 + (a.items.find((i) => i.hour === 0)?.u ?? 0) : 0;
+      const mid = id === "segments" ? LEN / 40 : id === "wings" ? LEN / 6 : id === "shift" || id === "sakura" || id === "seigaiha" ? LEN / 4 : d?.quiet ? 14 + (a.items.find((i) => i.hour === 0)?.u ?? 0) : 0;
       flat.setTransform(px, 0, 0, -px, 112 - mid * px, 72 + (FLAT_V0 - 2.5) * px);
       drawPattern(flat, a, a.colors, mid + u0, mid - u0);
       if (d?.quiet) drawItems(flat, a, a.colors, mid + u0, mid - u0);
@@ -378,19 +460,183 @@ function pickPattern(id) {
 }
 
 const wordsAround = () => art.items.filter((i) => i.type === "text").sort((a, b) => a.u - b.u);
-function addText() {
-  // the first free place that no arm covers, below first
-  const taken = wordsAround().flatMap((i) => copiesOf(i).map((q) => q.u)), like = selected() || wordsAround()[0];
-  const it = { id: newId(), type: "text", text: "GAME ON", font: art.font || like?.font || "Righteous", slant: art.slant ?? !!like?.slant, u: 0, v: BAND / 2, size: 9, rot: 0, color: like?.color || bestInk(), repeat: 1 };
-  it.at = (art.arms === 4 ? [6, 0, 3, 9, 2, 4, 8, 10] : [6, 0, 4, 8, 2, 10, 3, 7, 11]).find((h) => { const u = spotOf({ ...it, at: h }, art); return taken.every((t) => Math.abs(wrapU(t - u)) > 60); }) ?? 6;
+// Adding and moving: the ring shows free fields, a click on one puts the word there. The word is only painted once it
+// is down: painting it at every move of the pointer was too slow. When a word is dragged, full hours attract it.
+const hourNear = (u, reach) => { const h = Math.round((u * 12) / LEN) % 12; return Math.abs(wrapU(u - (LEN * h) / 12)) < reach ? h : null; };
+const reach = (u) => clamp(view.scaleAt(u, BAND / 2) * 14, 2.5, 16);
+function putAt(it, u, v) {
+  change(it, { u: (u + LEN) % LEN, v });
+  const h = hourNear(it.u, reach(it.u));
+  if (h === null) return;
+  const before = partsOf(it);
+  it.at = h;
   seat({ ...art, items: [it] });
-  art.items.push(it);
-  ui.sel = it.id;
-  ui.color = it.color;
+  repaint([...before, ...partsOf(it)]);
+}
+function addText() {
+  const like = wordsAround()[0];
+  startPlacing({ id: newId(), type: "text", text: "YOUR TEXT", font: art.font || like?.font || "Righteous", slant: !!design(art.pattern?.id)?.slant, u: 0, v: BAND / 2, size: 9, rot: 0, color: like?.color || bestInk(), repeat: 1 }, true);
+}
+const moveText = (it) => startPlacing(it, false);
+// [middle, half the length] of what the arms hide, in mm along the ring; estimated from the scene
+const armSpots = () => Array.from({ length: PARTS }, (_, k) => k).filter(isLeg).map((k) => [midOf(k), 25]);
+// All words at equal distances, middle to middle, in the order they have now. Of all ways to turn that round the ring:
+// first nothing behind an arm, then the same left and right, then few joints in words, then the shortest way.
+// If they are even already, only a really different set of places counts (never the same places with the words
+// swapped), and only one that is as good; otherwise they stay.
+function spreadWords() {
+  const list = wordsAround(), n = list[0].repeat || 1, arms = armSpots(), joints = Array.from({ length: PARTS }, (_, k) => midOf(k) + PART_LEN / 2);
+  const onHour = (u) => { const h = Math.round((u * 12) / LEN); return Math.abs(u - (LEN * h) / 12) < 0.5 ? h % 12 : null; };
+  const cost = (it, u) => {
+    const half = boxOf(it).w / 2, at = copiesOf({ ...it, u, off: 0 }).map((q) => q.u), over = (spots) => at.filter((a) => spots.some(([m, l]) => Math.abs(wrapU(m - a)) < half + l)).length;
+    return 100 * over(arms) + (art.arms === 4 && onHour(u) !== null ? 0 : 3 * over(joints.map((j) => [j, 0])));
+  };
+  const near = (it, u) => Math.min(...copiesOf({ ...it, u, off: 0 }).map((q) => Math.abs(wrapU(q.u - it.u))));
+  let best = null;
+  if (list.every((i) => (i.repeat || 1) === n)) {
+    const round = LEN / n, step = round / list.length;
+    list.sort((a, b) => (a.u % round) - (b.u % round));
+    const t0 = list[0].u % round, isEven = list.every((it, i) => near(it, t0 + i * step) < 1), sum = (t) => list.reduce((a, it, i) => a + cost(it, (t + i * step + LEN) % LEN), 0), now = sum(t0);
+    // even already: half a step on, and the next time the same half step back, so no word ends up on its neighbor's place
+    const m = t0 % step, half = step / 2, first = Math.min(m, step - m) < 1, turns = new Set(isEven ? (first ? [t0 + half] : Math.abs(m - half) < 1 ? [t0 - half] : [t0 - m, t0 - m + half]) : Array.from({ length: 2 * list.length }, (_, i) => i * half));
+    if (!isEven) for (let u = 0; u < round; u += 4) turns.add(u);
+    for (const t of turns) {
+      if (isEven && sum(t) > now) continue;
+      const to = list.map((_, i) => (t + i * step + LEN) % LEN), way = list.reduce((a, it, i) => a + near(it, to[i]), 0) / list.length;
+      const same = Math.abs(t / half - Math.round(t / half)) < 1e-2, c = sum(t) + (same ? 0 : 10) + way / LEN + t * 1e-9; // the last bit: no tossing up between equals
+      if (!best || c < best.c) best = { c, to };
+    }
+  } else {                           // words with different numbers of copies: one after the other as far from the rest as it goes
+    const put = [];
+    best = { to: [] };
+    for (const it of [...list].sort((a, b) => (b.repeat || 1) - (a.repeat || 1))) {
+      let top = null;
+      for (let u = 0; u < LEN / (it.repeat || 1); u += LEN / 720) {
+        const own = copiesOf({ ...it, u, off: 0 }).map((q) => q.u), gap = put.length ? Math.min(...own.flatMap((a) => put.map((b) => Math.abs(wrapU(a - b))))) : 0, c = cost(it, u) - gap + near(it, u) / LEN;
+        if (!top || c < top.c) top = { c, u, own };
+      }
+      put.push(...top.own);
+      best.to[list.indexOf(it)] = top.u;
+    }
+  }
+  if (!best) return say("The words are evenly spaced already.");
+  list.forEach((it, i) => {
+    change(it, { u: best.to[i] });
+    const h = onHour(best.to[i]);
+    if (h !== null) it.at = h;       // a joint there goes between two letters
+  });
+  seat();
+  repaintAll();
+  commit();
+  zoomTo(0);
+}
+// full hours where the word covers no other word and no arm hides it
+function freeHours(it) {
+  const w = boxOf(it).w / 2, others = art.items.filter((o) => o !== it).flatMap((o) => copiesOf(o).map((q) => [q.u, boxOf(o).w / 2 + 3]));
+  const arms = armSpots();
+  const free = (list) => Array.from({ length: 12 }, (_, h) => h).filter((h) => list.every(([u, half]) => Math.abs(wrapU(u - (LEN * h) / 12)) > w + half));
+  return [free([...others, ...arms]), free(arms), free([])].find((f) => f.length);
+}
+function startPlacing(it, isNew) {
+  closePops();
+  leave();
+  commit();
+  zoomTo(0);
+  ui.tool = "text";
+  placing = { it, isNew, fields: freeHours(it), at: null };
+  $("note").classList.remove("on");
+  tray();
+  spools();
+  view.wake();
+}
+function cancelPlacing() { const { it, isNew } = placing; finish(); if (!isNew) edit(it); }
+function stopPlacing() {
+  if (!placing) return;
+  placing = null;
+  stage.classList.remove("item");
+  view.wake();
+}
+function putDown(h) {
+  const { it, isNew } = placing;
+  stopPlacing();
+  if (isNew) { it.at = h; art.items.push(it); seat(); }
+  else putAt(it, (LEN * h) / 12, it.v);
   repaint(partsOf(it));
   commit();
-  if (view.goal.near > 0.4) aim((it.u / LEN) * 2 * Math.PI);
+  edit(it);
 }
+// the field nearest to the pointer, from anywhere in the picture: the direction counts
+function fieldUnder(e) {
+  const p = view.pick(e.clientX, e.clientY, 420), far = (h) => Math.abs(wrapU(p.u - (LEN * h) / 12));
+  return p ? placing.fields.reduce((a, b) => (far(b) < far(a) ? b : a)) : null;
+}
+
+// ---- typing right on the ring. The real input is invisible and lies over the word; cursor and selection are drawn on it.
+const words = $("words");
+let camera = null;                   // where the camera stood before it went to a word
+const copyOf = (it) => { const q = copiesOf(it); return q[ui.copy] || q[0]; };
+// close to the word, turned so that it reads level
+function goTo(it) {
+  const q = copyOf(it), g = view.goal, a = (q.u / LEN) * 2 * Math.PI, turn = a + (q.low ? Math.PI : 0) - (it.rot || 0);
+  camera ||= { near: g.near };
+  aim(a);
+  g.roll = Math.atan2(Math.sin(turn), Math.cos(turn));
+  g.near = view.nearFor(Math.max(90, boxOf(it).w * 1.5));
+  hint(false);
+  view.wake();
+}
+function edit(it, copy = 0) {
+  closePops();
+  if (ui.sel !== it.id && ui.sel) leave(true);
+  Object.assign(ui, { sel: it.id, copy, tool: "text", color: it.color });
+  tray();
+  spools();
+  goTo(it);
+  words.value = it.text;
+  words.focus({ preventScroll: true });
+  words.select();
+  if (!edit.told) { edit.told = true; say("Just type. Press Enter when you are done.", 4500); }
+}
+// away from the word: an empty one goes, the camera returns to where it was
+function leave(stay) {
+  stopPlacing();
+  const it = selected();
+  if (document.activeElement === words) words.blur();
+  ui.sel = null;
+  if (it && !it.text.trim()) drop(it);
+  if (camera && !stay) {
+    view.goal.roll = 0;
+    if (camera.near < 0.4) zoomTo(0);
+    camera = null;
+  }
+}
+function finish() {
+  $("note").classList.remove("on");
+  closePops();
+  leave();
+  commit();
+  tray();
+  spools();
+  view.wake();
+}
+words.addEventListener("input", () => {
+  const it = selected();
+  if (!it) return;
+  change(it, { text: words.value });
+  view.goal.near = Math.min(view.goal.near, view.nearFor(Math.max(90, boxOf(it).w * 1.3)));
+  caret.style.animation = "none";
+  caret.getBoundingClientRect();
+  caret.style.animation = "";
+  view.wake();
+});
+words.addEventListener("change", commit);
+words.addEventListener("blur", () => view.wake());
+words.addEventListener("focus", () => view.wake());
+words.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); finish(); } });
+document.addEventListener("selectionchange", () => document.activeElement === words && view.wake());
+words.addEventListener("selectionchange", () => view.wake());
+// buttons do not take the keyboard away from the word
+for (const id of ["low", "picker", "fonts", "spot"]) $(id).addEventListener("mousedown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
 // font files of the person: read here, never sent anywhere
 $("fontfile").onchange = async (e) => {
   const file = e.target.files[0], s = selected();
@@ -404,7 +650,8 @@ $("fontfile").onchange = async (e) => {
   art.font = r.family;
   repaintAll();
   commit();
-  if (s) tray();
+  tray();
+  if (!$("fonts").hidden) openFonts();
   say(r.kept ? "Your font stays in this browser. It is not uploaded." : "Your font works until you close the page. This browser does not store it.", 5000);
 };
 async function forgetFont(f) {
@@ -416,27 +663,27 @@ async function forgetFont(f) {
   repaintAll();
   commit();
   tray();
+  openFonts();
 }
 // the ink that stands out best from everything else
 const bestInk = () => [1, 2, 3].map((i) => [i, contrast(art.colors[0], art.colors[i])]).sort((a, b) => b[1] - a[1])[0][0];
-function remove(it) {
+function drop(it) {
   const p = partsOf(it);
   if (it.hour !== undefined) (art.gone ||= []).push(it.hour);
   art.items = art.items.filter((i) => i !== it);
-  if (ui.sel === it.id) ui.sel = null;
   repaint(p);
-  commit();
-  if (ui.tool === "text" && !ui.sel) ui.tool = null;
-  tray();
-  spools();
-  view.wake();
+}
+function remove(it) {
+  drop(it);
+  finish();
 }
 
 // ---------------------------------------------------------------- pointer on the ring
 const stage = $("stage"), touches = new Map();
-let act = null;
+let act = null, tapped = null;
 const wrapU = (d) => ((((d + LEN / 2) % LEN) + LEN) % LEN) - LEN / 2;
 function hit(p) {
+  if (bare) return null;             // just looking
   const slack = Math.min(5, view.scaleAt(p.u, p.v) * 8);
   for (let i = art.items.length - 1; i >= 0; i--) {
     const it = art.items[i];
@@ -450,21 +697,16 @@ function hit(p) {
 }
 stage.addEventListener("pointerdown", (e) => {
   closePops();
-  if (document.activeElement !== document.body) document.activeElement.blur();
   touches.set(e.pointerId, e);
   try { stage.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   if (touches.size === 2) { const [a, b] = [...touches.values()]; act = { kind: "pinch", d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), near: view.goal.near }; return; }
   const p = e.button === 0 ? view.pick(e.clientX, e.clientY, e.pointerType === "touch" ? 6 : 1) : null;
-  const h = p ? hit(p) : null;
+  const arm = e.button === 0 && !placing && view.onArm(e.clientX, e.clientY, p), h = p && !placing && !arm ? hit(p) : null;
+  tapped = null;
+  if (document.activeElement !== document.body && !(h && h.it.id === ui.sel)) document.activeElement.blur();
   if (h) {
-    ui.sel = h.it.id;
-    ui.tool = h.it.type;
-    if (h.it.color !== undefined) ui.color = h.it.color;
-    act = { kind: "move", it: h.it, u: h.it.u + copiesOf(h.it)[0].u - copiesOf({ ...h.it, off: 0 })[0].u, v: h.it.v, from: p };
-    tray();
-    spools();
-    view.wake();
-  } else act = { kind: "look", x: e.clientX, y: e.clientY, moved: 0 };
+    act = { kind: "move", it: h.it, copy: h.n, x: e.clientX, y: e.clientY, moved: 0, u: h.it.u + copiesOf(h.it)[0].u - copiesOf({ ...h.it, off: 0 })[0].u, v: h.it.v, from: p };
+  } else act = { kind: "look", x: e.clientX, y: e.clientY, moved: 0, arm };
   stage.classList.add("busy");
 });
 stage.addEventListener("pointermove", (e) => {
@@ -478,32 +720,74 @@ stage.addEventListener("pointermove", (e) => {
     act.x = e.clientX; act.y = e.clientY; act.moved += Math.abs(dx) + Math.abs(dy);
     look(dx, dy);
   } else {
+    // a word moves only once the pointer clearly drags it; a tap opens it for typing
+    if (!act.going) {
+      if (Math.hypot(e.clientX - act.x, e.clientY - act.y) < (e.pointerType === "touch" ? 9 : 5)) return;
+      act.going = true;
+      moving = act.it;
+      if (ui.sel !== act.it.id) { leave(true); Object.assign(ui, { sel: act.it.id, tool: "text", color: act.it.color }); tray(); spools(); }
+      ui.copy = act.copy;
+    }
     const p = view.pick(e.clientX, e.clientY, 60);
     if (!p) return;
     let v = act.v + p.v - act.from.v;
     if (Math.abs(v - BAND / 2) < 1.8) v = BAND / 2;
-    change(act.it, { u: (act.u + wrapU(p.u - act.from.u) + LEN) % LEN, v: clamp(v, FLAT_V0, FLAT_V1) });
+    putAt(act.it, act.u + wrapU(p.u - act.from.u) + LEN, clamp(v, FLAT_V0, FLAT_V1));
     view.wake();
   }
 });
 const release = (e) => {
   touches.delete(e.pointerId);
   if (!act) return;
-  if (act.kind === "look" && act.moved < 5 && ui.sel) { ui.sel = null; if (ui.tool === "text") ui.tool = null; tray(); spools(); view.wake(); }
-  if (act.kind === "move") commit();
+  if (act.kind === "look" && act.moved < 5 && e.type === "pointerup" && placing) tapped = { place: fieldUnder(e) };
+  else if (act.kind === "look" && act.moved < 5) {
+    if (ui.sel) finish();
+    if (act.arm && e.type === "pointerup") tapped = { arm: { x: e.clientX, y: e.clientY } };
+  }
+  if (act.kind === "move" && act.going) {
+    settle();
+    commit();
+    if (camera && selected()) goTo(selected()); // follow it; past 3 and 9 o'clock it also turns over
+  } else if (act.kind === "move" && e.type === "pointerup") tapped = act;
   if (!touches.size) act = null;
   else if (act.kind === "pinch") { const t = [...touches.values()][0]; act = { kind: "look", x: t.clientX, y: t.clientY, moved: 99 }; }
   stage.classList.remove("busy");
 };
 stage.addEventListener("pointerup", release);
 stage.addEventListener("pointercancel", release);
+stage.addEventListener("mousedown", (e) => e.preventDefault());
+// phones show the keyboard only when the input gets the focus in a click
+stage.addEventListener("click", () => {
+  const t = tapped;
+  tapped = null;
+  if (placing) return t && t.place != null ? putDown(t.place) : undefined;
+  if (t?.arm) return openPicker(null, t.arm);
+  if (!t || !art.items.includes(t.it)) return;
+  if (ui.sel !== t.it.id || document.activeElement !== words) return edit(t.it, t.copy);
+  // already typing: the cursor goes to where the tap was
+  ui.copy = t.copy;
+  const q = copyOf(t.it), l = lineOf(t.it), x = wrapU(t.from.u - q.u) * Math.cos(q.rot) + (t.from.v - q.v) * Math.sin(q.rot);
+  let best = 0;
+  for (let i = 1; i <= t.it.text.length; i++) if (Math.abs(l.x(i) - x) < Math.abs(l.x(best) - x)) best = i;
+  words.setSelectionRange(best, best);
+  view.wake();
+});
 function hover(e) {
   if (e.pointerType === "touch") return;
-  const p = view.pick(e.clientX, e.clientY, 1);
-  stage.classList.toggle("item", !!p && !!hit(p));
+  if (placing) {
+    const h = fieldUnder(e);
+    stage.classList.add("item");
+    if (h !== placing.at) { placing.at = h; view.wake(); }
+    return;
+  }
+  const p = view.pick(e.clientX, e.clientY, 1), arm = view.onArm(e.clientX, e.clientY, p);
+  view.glowArms(arm);
+  stage.classList.toggle("arm", arm);
+  stage.classList.toggle("item", !arm && !!p && !!hit(p));
 }
 // Far away a drag walks around the ring; close to it, it slides along it.
-function look(dx, dy) {
+function look(sx, sy) {
+  const cr = Math.cos(view.cam.roll), sr = Math.sin(view.cam.roll), dx = sx * cr - sy * sr, dy = sx * sr + sy * cr;
   const g = view.goal, n = clamp((g.near - 0.25) / 0.4, 0, 1), a = view.cam.at, tx = Math.cos(a), ty = Math.sin(a);
   const along = dx * tx + dy * ty, ox = dx - along * tx * n, oy = dy - along * ty * n;
   if (n) g.at -= (n * along * view.scaleAt((a / 2 / Math.PI) * LEN, BAND / 2)) / R0;
@@ -522,17 +806,10 @@ function aim(a) {
   if (view.cam.near < 0.03) view.cam.at = g.at = a;
   else g.at += turn(a - g.at);
 }
-// words are small on the whole ring: go there
-function visit(u) {
-  if (view.goal.near > 0.4) return;
-  aim((u / LEN) * 2 * Math.PI);
-  view.goal.near = 0.8;
-  hint(false);
-  view.wake();
-}
 function zoomTo(near, x, y) {
   const g = view.goal;
   near = clamp(near, 0, 1);
+  x -= stage.offsetLeft; y -= stage.offsetTop;
   if (near > g.near && g.near < 0.35) {
     // go to the place on the ring the pointer is at, seen from the middle
     const c = [0, 1, 2, 3].map((i) => view.project((i * LEN) / 4, BAND / 2)), mx = (c[0].x + c[1].x + c[2].x + c[3].x) / 4, my = (c[0].y + c[1].y + c[2].y + c[3].y) / 4;
@@ -540,42 +817,67 @@ function zoomTo(near, x, y) {
     for (let i = 0; i < 120; i++) { const q = view.project((i * LEN) / 120, BAND / 2), ex = q.x - mx, ey = q.y - my, px = x - mx, py = y - my, m = -(ex * px + ey * py) / (Math.hypot(ex, ey) * (Math.hypot(px, py) || 1)); if (m < d) (d = m), (best = i); }
     aim((best / 120) * 2 * Math.PI);
   }
+  if (near < 0.3) g.roll = 0;
   if (!near && home) { Object.assign(g, home); home = null; }
   g.near = near;
   view.wake();
   hint(false);
 }
 stage.addEventListener("wheel", (e) => { e.preventDefault(); zoomTo(view.goal.near - clamp(e.deltaY * (e.deltaMode ? 30 : 1), -160, 160) * 0.0013, e.clientX, e.clientY); }, { passive: false });
-stage.addEventListener("dblclick", (e) => zoomTo(view.goal.near > 0.4 ? 0 : 0.85, e.clientX, e.clientY));
+stage.addEventListener("dblclick", (e) => placing ? null : ui.sel ? words.select() : zoomTo(view.goal.near > 0.4 ? 0 : 0.85, e.clientX, e.clientY));
+stage.addEventListener("pointerleave", () => view.glowArms(false));
 stage.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // ---------------------------------------------------------------- frame around the chosen thing
 const over = $("over"), NS = "http://www.w3.org/2000/svg";
 const s = (tag, attrs, html = "") => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.innerHTML = html; return e; };
 const boxPath = s("path", { class: "box" });
-const grow = s("g", { class: "grow" }, '<circle class="hit" r="22"/><circle r="11"/><path d="m-4-4 8 8M-4-.5V-4h3.5M4 .5V4H.5"/>'), kill = s("g", { class: "kill" }, '<circle class="hit" r="22"/><circle r="11"/><path d="m-3.5-3.5 7 7m0-7-7 7"/>');
-over.append(boxPath, grow, kill);
+const grow = s("g", { class: "grow" }, '<circle class="hit" r="22"/><circle r="11"/><path d="m-4-4 8 8M-4-.5V-4h3.5M4 .5V4H.5"/>'), marked = s("path", { class: "marked" }), caret = s("path", { class: "caret" });
+const fields = Array.from({ length: 12 }, () => s("g", { class: "field" }, '<path/><path/><path d="M-4 0h8M0-4v8"/>'));
+const hours = Array.from({ length: 12 }, () => s("circle", { class: "hour", r: 4 }));
+over.append(...hours, ...fields, marked, boxPath, caret, grow);
 function frameItem() {
   root.classList.toggle("near", view.cam.near > 0.25);
-  const it = selected(), show = !!it;
-  for (const e of [boxPath, grow, kill]) e.style.display = show ? "" : "none";
+  const it = placing ? null : selected(), show = !!it, going = show && !!act?.going;
+  fields.forEach((g, h) => {
+    const on = placing?.fields.includes(h), u = (LEN * h) / 12, mid = on && view.project(u, BAND / 2, 0.4);
+    g.style.display = on && mid.facing ? "" : "none";
+    if (!on) return;
+    const line = [-36, -18, 0, 18, 36].map((d) => { const p = view.project(u + d, BAND / 2, 0.4); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }).join("L");
+    g.classList.toggle("on", placing.at === h);
+    for (const l of [g.children[0], g.children[1]]) l.setAttribute("d", `M${line}`);
+    g.children[2].setAttribute("transform", `translate(${mid.x.toFixed(1)} ${mid.y.toFixed(1)})`);
+  });
+  hours.forEach((c, h) => {
+    const u = (LEN * h) / 12, p = going && view.project(u, BAND / 2, 0.4), on = going && it?.at !== h && Math.abs(wrapU(copyOf(it).u - u)) > boxOf(it).w / 2 + 4;
+    c.style.display = on && p.facing ? "" : "none";
+    if (on) c.setAttribute("transform", `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
+  });
+  for (const e of [boxPath, grow, marked, caret]) e.style.display = show ? "" : "none";
   if (!show) return;
-  const b = boxOf(it), q = copiesOf(it)[0], c = Math.cos(q.rot), n = Math.sin(q.rot), W = b.w / 2 + 2, H = b.h / 2 + 1.5;
+  const b = boxOf(it), q = copyOf(it), c = Math.cos(q.rot), n = Math.sin(q.rot), W = b.w / 2 + 2, H = b.h / 2 + 1.5;
   const at = (x, y) => view.project(q.u + x * c - y * n, q.v + x * n + y * c, 0.4), path = [], N = Math.ceil(clamp(b.w / 6, 4, 60));
   for (const [x0, y0, x1, y1, m] of [[-W, H, W, H, N], [W, H, W, -H, 6], [W, -H, -W, -H, N], [-W, -H, -W, H, 6]]) for (let i = 0; i < m; i++) { const p = at(x0 + ((x1 - x0) * i) / m, y0 + ((y1 - y0) * i) / m); path.push(`${p.x.toFixed(1)} ${p.y.toFixed(1)}`); }
   boxPath.setAttribute("d", `M${path.join("L")}Z`);
   // buttons a little outside the corners, so small things stay visible
   const mid = at(0, 0), put = (g, p) => { const d = Math.hypot(p.x - mid.x, p.y - mid.y) || 1, k = 1 + 9 / d; g.setAttribute("transform", `translate(${(mid.x + (p.x - mid.x) * k).toFixed(1)} ${(mid.y + (p.y - mid.y) * k).toFixed(1)})`); };
   put(grow, at(W, -H));
-  put(kill, at(W, H));
+  words.style.transform = `translate(${(mid.x + stage.offsetLeft).toFixed(0)}px, ${(mid.y + stage.offsetTop).toFixed(0)}px)`;
+  const typing = document.activeElement === words, from = words.selectionStart, to = words.selectionEnd, l = lineOf(it), on = (x, y) => { const p = at(x + l.slant * y, y); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; };
+  marked.style.display = typing && to > from ? "" : "none";
+  caret.style.display = typing && to === from ? "" : "none";
+  if (!typing) return;
+  const x0 = l.x(from), x1 = l.x(to), lo = l.lo - 1, hi = l.hi + 1;
+  if (to > from) { const m = Math.max(2, Math.ceil((x1 - x0) / 4)), row = (y, back) => Array.from({ length: m + 1 }, (_, i) => on(x0 + ((x1 - x0) * (back ? m - i : i)) / m, y)); marked.setAttribute("d", `M${[...row(hi), ...row(lo, true)].join("L")}Z`); }
+  else caret.setAttribute("d", `M${on(x0, lo)}L${on(x0, hi)}`);
 }
-kill.addEventListener("click", () => selected() && remove(selected()));
+const onPage = (p) => ({ x: p.x + stage.offsetLeft, y: p.y + stage.offsetTop });
 grow.addEventListener("pointerdown", (e) => {
   const it = selected();
   if (!it) return;
   e.preventDefault();
   grow.setPointerCapture(e.pointerId);
-  const q = copiesOf(it)[0], mid = view.project(q.u, q.v), start = { d: Math.hypot(e.clientX - mid.x, e.clientY - mid.y), a: Math.atan2(e.clientY - mid.y, e.clientX - mid.x), size: it.size, rot: it.rot || 0 };
+  const q = copyOf(it), mid = onPage(view.project(q.u, q.v)), start = { d: Math.hypot(e.clientX - mid.x, e.clientY - mid.y), a: Math.atan2(e.clientY - mid.y, e.clientX - mid.x), size: it.size, rot: it.rot || 0 };
   const move = (m) => {
     const d = Math.hypot(m.clientX - mid.x, m.clientY - mid.y), a = Math.atan2(m.clientY - mid.y, m.clientX - mid.x);
     let rot = start.rot - (a - start.a);
@@ -636,6 +938,7 @@ function say(text, ms = 3500) { $("note").textContent = text; $("note").classLis
 let hinted = false;
 function hint(show) { if (show) say(matchMedia("(pointer: coarse)").matches ? "Drag to turn, pinch to get close" : "Drag to turn, scroll to get close", 6000); else if (!hinted) { hinted = true; if ($("note").textContent.startsWith("Drag to")) $("note").classList.remove("on"); } }
 function dice() {
+  if (placing) finish();
   const pick = (a) => a[Math.floor(Math.random() * a.length)], old = art.pattern?.id;
   const quiet = Math.random() < 0.7, all = PATTERNS.filter((p) => p.quiet === quiet && p.id !== old), p = pick(all), sets = quiet ? CALM : PALETTES;
   art = dressed({ ...art, own: false }, p.id, { id: p.id, size: +(0.85 + Math.random() * 0.4).toFixed(2), seed: (Math.random() * 1e6) | 0 });
@@ -655,21 +958,43 @@ $("explode").onclick = () => {
   const on = !view.goal.open;
   view.goal.open = on ? 1 : 0;
   $("explode").setAttribute("aria-pressed", on);
-  $("explode").title = on ? "Put the parts together" : "Take the ring apart";
-  $("explode").setAttribute("aria-label", $("explode").title);
   view.wake();
 };
+// only the ring: every bar goes, the button stays as the way back and fades while nothing moves
+let bare = false, stillTimer = 0;
+function hideUi(on) {
+  finish();
+  bare = on;
+  root.classList.toggle("bare", on);
+  $("hide").lastChild.textContent = on ? "Show UI" : "Hide UI";
+  $("hide").title = on ? "Bring everything back (H)" : "Only the ring (H)";
+  room();
+  stir();
+}
+function stir() {
+  clearTimeout(stillTimer);
+  root.classList.remove("still");
+  if (bare) stillTimer = setTimeout(() => root.classList.add("still"), 2500);
+}
+for (const e of ["pointermove", "pointerdown", "keydown"]) addEventListener(e, () => bare && stir(), true);
+$("hide").onclick = () => { hideUi(!bare); $("hide").blur(); };
 $("lamp").onclick = () => { ui.night = !ui.night; view.setNight(ui.night); theme(); store(); };
 $("print").onclick = () => { if ($("sheet").hidden) { closePops("sheet"); sheet(); } else closePops(); };
 addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && document.activeElement.type !== "range", mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (mod && k === "z" && !typing) { e.preventDefault(); e.shiftKey ? travel(future, past) : travel(past, future); }
   else if (mod && k === "y" && !typing) { e.preventDefault(); travel(future, past); }
-  else if (mod && k === "s") { e.preventDefault(); if ($("sheet").hidden) $("print").click(); }
-  else if (k === "escape") { closePops(); if (ui.sel) { ui.sel = null; if (ui.tool === "text") ui.tool = null; tray(); spools(); view.wake(); } }
+  else if (mod && k === "s") { e.preventDefault(); if (bare) hideUi(false); if ($("sheet").hidden) $("print").click(); }
+  else if (placing && k === "enter" && !typing) { e.preventDefault(); putDown(placing.at ?? placing.fields[0]); }
+  else if (placing && k === "escape") cancelPlacing();
+  else if (bare && k === "escape" || k === "h" && !mod && !typing && !selected()) hideUi(!bare);
+  else if (k === "t" && !mod && !typing && !selected() && !placing) { e.preventDefault(); addText(); }
+  else if (k === "escape") { ui.sel ? finish() : closePops(); }
   else if ((k === "delete" || k === "backspace") && !typing && selected()) { e.preventDefault(); remove(selected()); }
+  else if (k.length === 1 && !mod && !typing && selected()) edit(selected(), ui.copy); // the letter lands in the word
 });
 addEventListener("resize", () => { if (view) more(), room(); });
+window.visualViewport?.addEventListener("resize", () => view && room());
 
 let parts;
 async function start() {

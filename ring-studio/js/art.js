@@ -4,6 +4,7 @@
 import { LEN, PART_LEN, BAND, midOf, partAt, FLAT_V0, FLAT_V1 } from "./ring.js";
 import { PATTERNS } from "./patterns.js";
 import { isOwn } from "./ownfonts.js";
+import { makeSpace, REACH } from "./space.js";
 
 // seven that really look different
 export const FONTS = ["Righteous", "Russo One", "Anton", "Bangers", "Permanent Marker", "Pacifico", "Press Start 2P"];
@@ -41,6 +42,12 @@ export function drawWord(c, it) {
   let x = (t.l - t.r) / 2 - spread(it) / 2 / k, before = "";
   if (!it.open) return c.fillText(it.text, x, y);
   for (const q of it.text) { before += q; c.fillText(q, x + c.measureText(before).width - c.measureText(q).width, y); x += it.open / k; }
+}
+// where the cursor stands in a word: x before letter i, and the height of a capital, in mm around the middle, y up
+export function lineOf(it) {
+  const t = textBox(it.text, it.font), k = it.size / t.cap, lo = (-(t.a - t.d) / 2) * k, x0 = ((t.l - t.r) / 2) * k - spread(it) / 2;
+  const x = (i) => { probe.font = fontCss(it.font, 100); const s = it.text.slice(0, i); return x0 + probe.measureText(s).width * k + Math.min([...s].length, [...it.text].length - 1) * (it.open || 0); };
+  return { x, lo, hi: lo + it.size, slant: it.slant ? SLANT : 0 };
 }
 // do the letters of this word touch, as in handwriting?
 export function joined(it) {
@@ -100,38 +107,42 @@ export function drawPattern(c, art, ink, u0, u1) {
 // Is the art kept away from the words? The person decides (art.clear); otherwise busy designs do and calm ones do
 // not, they leave room by themselves.
 export const isClear = (art) => art.clear ?? !(PATTERNS.find((x) => x.id === art.pattern?.id)?.quiet ?? true);
-const AROUND = 2, STRIP = 3;         // mm around a word; art less than this high above or below it goes too
-function clearBox(c, it, ink, u0, u1) {
-  const b = boxOf(it), w = b.w - (it.slant ? b.h * SLANT : 0) + 2 * AROUND, R = Math.hypot(b.w, b.h) / 2 + 2 * AROUND;
+function clearWord(c, it, ink, u0, u1) {
+  const b = boxOf(it), R = Math.hypot(b.w, b.h) / 2;
   for (const q of copiesOf(it)) for (const o of [-LEN, 0, LEN]) {
-    if (q.u + o + R < u0 || q.u + o - R > u1) continue;
-    let lo = -b.h / 2 - AROUND, hi = -lo;
-    if (Math.abs(Math.sin(q.rot)) < 0.05) { // level: up to the edge when hardly anything would be left there
-      if (q.v + lo - FLAT_V0 < STRIP) lo -= 20;
-      if (FLAT_V1 - q.v - hi < STRIP) hi += 20;
-      if (Math.cos(q.rot) < 0) [lo, hi] = [-hi, -lo];
-    }
-    c.save();
-    c.translate(q.u + o, q.v);
-    c.rotate(q.rot);
-    if (it.slant) c.transform(1, 0, SLANT, 1, 0, 0);
-    c.fillStyle = ink[0];
-    c.beginPath();
-    c.roundRect(-w / 2, lo, w, hi - lo, 2.5);
-    c.fill();
-    c.restore();
+    if (q.u + o + R + REACH < u0 || q.u + o - R - REACH > u1) continue;
+    const W = halfOf(it, q.rot);
+    makeSpace(c, ink, [q.u + o - W, q.u + o + W], FLAT_V0, FLAT_V1, (m) => {
+      m.translate(q.u + o, q.v);
+      m.rotate(q.rot);
+      m.scale(1, -1);
+      m.save();
+      drawWord(m, it);
+      m.restore();
+      // a space between words belongs to the word, or bits of art would stay in it
+      const l = lineOf(it), at = (x, y) => [x + l.slant * y, -y];
+      for (const gap of it.text.matchAll(/(?<=\S)\s+(?=\S)/g)) {
+        const x0 = l.x(gap.index), x1 = l.x(gap.index + gap[0].length);
+        m.beginPath(); m.moveTo(...at(x0, l.lo)); m.lineTo(...at(x1, l.lo)); m.lineTo(...at(x1, l.hi)); m.lineTo(...at(x0, l.hi)); m.fill();
+      }
+    });
   }
 }
 export function drawItems(c, art, ink, u0, u1) {
-  if (!art.items.length) return;
+  drawSpace(c, art, ink, u0, u1);
+  drawWords(c, art, ink, u0, u1);
+}
+function onFlat(c, u0, u1, draw) {
   c.save();
   c.beginPath();
   c.rect(u0 - 5, FLAT_V0, u1 - u0 + 10, FLAT_V1 - FLAT_V0);
   c.clip();
-  if (isClear(art)) for (const it of art.items) clearBox(c, it, ink, u0, u1);
-  for (const it of art.items) drawBox(c, it, art, ink, u0, u1);
+  draw();
   c.restore();
 }
+// not clipped: on the soft row at the edge of the front some of the art would stay
+const drawSpace = (c, art, ink, u0, u1) => { if (isClear(art)) for (const it of art.items) if (it !== art.moving) clearWord(c, it, ink, u0, u1); };
+const drawWords = (c, art, ink, u0, u1) => onFlat(c, u0, u1, () => { for (const it of art.items) drawBox(c, it, art, ink, u0, u1); });
 function drawBox(c, it, art, ink, u0, u1) {
   const b = boxOf(it), R = Math.hypot(b.w, b.h) / 2 + 1;
   for (const q of copiesOf(it)) for (const o of [-LEN, 0, LEN]) {
@@ -152,16 +163,23 @@ export function partsOf(it) {
   return s;
 }
 
-// The flat front of one part in pure colors, px pixels per mm; soft edges say how much of a pixel each color covers.
-export function sharesOf(art, k, px) {
+// The flat front of one part, px pixels per mm: the art without the words in pure colors, and the letters of each
+// color by themselves. Values 0 to 255 say how much of a pixel is covered.
+export function layersOf(art, k, px) {
   const w = Math.round((PART_LEN + 2 * PAD) * px), h = Math.floor((FLAT_V1 - FLAT_V0) * px), mid = midOf(k);
   work ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-  work.canvas.width = w; work.canvas.height = h;
-  work.setTransform(px, 0, 0, px, w / 2 - mid * px, -FLAT_V0 * px);
-  const u0 = mid - w / 2 / px, u1 = mid + w / 2 / px;
-  drawPattern(work, art, PURE, u0, u1);
-  drawItems(work, art, PURE, u0, u1);
-  return { data: work.getImageData(0, 0, w, h).data, w, h };
+  const u0 = mid - w / 2 / px, u1 = mid + w / 2 / px, sheet = (draw) => {
+    work.canvas.width = w; work.canvas.height = h;
+    work.setTransform(px, 0, 0, px, w / 2 - mid * px, -FLAT_V0 * px);
+    draw();
+    return work.getImageData(0, 0, w, h).data;
+  };
+  const data = sheet(() => { drawPattern(work, art, PURE, u0, u1); drawSpace(work, art, PURE, u0, u1); }), words = [];
+  for (const c of new Set(art.items.map((it) => it.color))) {
+    const d = sheet(() => { work.fillStyle = "#000"; work.fillRect(u0 - 5, -5, u1 - u0 + 10, BAND + 10); drawWords(work, art, PURE.map((_, i) => (i === c ? "#fff" : "#000")), u0, u1); });
+    if (d.some((v, i) => i % 4 === 0 && v)) words.push({ c, d });
+  }
+  return { data, words, w, h };
 }
 
 const PURE = ["#000000", "#ff0000", "#00ff00", "#0000ff"];

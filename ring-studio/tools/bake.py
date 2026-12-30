@@ -1,17 +1,20 @@
 """Light for the web page: builds the scene in Blender, traces the light, writes bake_*.npz for pack.py.
-blender -b --factory-startup -P bake.py -- arm.json OUT_FOLDER SAMPLES FONT.otf room|led 3|4 [preview.png]
+blender -b --factory-startup -P bake.py -- arm.json OUT_FOLDER SAMPLES room|led 3|4 [preview.png]
 One light per run: with AMD cards Blender 5.3 crashes on the second trace of a session.
 Same directions as on the page: x right, y up, z out of the wall, ring axis at 0; 1 unit = 100 mm. Baseplate top z = 0, board face 50, ring front 181 mm."""
 import bpy,sys,json,math,numpy as np,time
+from pathlib import Path
+sys.dont_write_bytecode=True; sys.path.insert(0,str(Path(__file__).resolve().parent)); from digits import numbers
 from mathutils import Vector
-A=sys.argv[sys.argv.index('--')+1:]; OUT=A[1]; SPP=int(A[2]); FONT=A[3]; WHICH=A[4]; HOURS=(1,5,9) if A[5]=="3" else (1.5,4.5,7.5,10.5); PRE=A[6] if len(A)>6 else None; K=.01; T0=time.time()
+A=sys.argv[sys.argv.index('--')+1:]; OUT=A[1]; SPP=int(A[2]); WHICH=A[3]; HOURS=(1,5,9) if A[4]=="3" else (1.5,4.5,7.5,10.5); PRE=A[5] if len(A)>5 else None; K=.01; T0=time.time()
 bpy.ops.wm.read_factory_settings(use_empty=True); sc=bpy.context.scene; sc.render.engine='CYCLES'
 pr=bpy.context.preferences.addons['cycles'].preferences; dev='CPU'
 for t in('OPTIX','CUDA','HIP','ONEAPI'):
     try: pr.compute_device_type=t; pr.get_devices(); g=[d for d in pr.devices if d.type==t]
     except Exception: continue
     if g:
-        for d in pr.devices: d.use=d.type==t
+        g=[d for d in g if not d.name.endswith('(TM) Graphics')] or g # the small one in the processor only slows it down
+        for d in pr.devices: d.use=d in g
         dev=t; sc.cycles.device='GPU'; break
 print('DEVICE',dev,[d.name for d in pr.devices if d.use])
 sc.cycles.samples=SPP; sc.cycles.max_bounces=6; sc.cycles.use_denoising=False; sc.cycles.sample_clamp_indirect=8
@@ -39,13 +42,13 @@ V,F=grid(-2.26,2.26,-2.26,2.26,385,385,.5); F=F[np.hypot(*(V[F].mean(1)[:,:2].T)
 bt=bpy.data.images.load(OUT+'/board.png'); BOARD=mat('board',(1,1,1),.9); nt=BOARD.node_tree; ti=nt.nodes.new('ShaderNodeTexImage'); ti.image=bt; tc=nt.nodes.new('ShaderNodeTexCoord'); mp=nt.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value=(1/4.51,1/4.51,1); mp.inputs['Location'].default_value=(.5,.5,0); nt.links.new(tc.outputs['Object'],mp.inputs[0]); nt.links.new(mp.outputs[0],ti.inputs[0]); nt.links.new(ti.outputs[0],nt.nodes['Principled BSDF'].inputs['Base Color'])
 board=obj('board',V,F,BOARD); bake.append(('board',board))
 V,F=lathe([(2.255,.5),(2.255,.12)],192); rim=obj('rim',V,F,BLK); bake.append(('rim',rim))
-# surround: plain black foam round the board. 666 mm wide, so it stays clear of the feet of the arms (from r 335)
+# surround: plain black foam round the board, flush with its face. 666 mm wide, so it stays clear of the feet of the arms (from r 335)
 def surround():
-    r=[(228,4),(228,20),(228,32),(228,38)]
-    for i in range(1,7): a=math.pi/2*i/6; r.append((234-6*math.cos(a),38+6*math.sin(a)))
-    for i in range(1,20): r.append((234+87*i/19,44))
-    for i in range(1,11): a=math.pi/2*i/10; r.append((321+12*math.sin(a),32+12*math.cos(a)))
-    return r+[(333,24),(333,14),(333,4)]
+    r=[(226,4),(226,20),(226,36),(226,46)]
+    for i in range(1,7): a=math.pi/2*i/6; r.append((227.5-1.5*math.cos(a),48.5+1.5*math.sin(a)))
+    for i in range(1,20): r.append((227.5+93.5*i/19,50))
+    for i in range(1,11): a=math.pi/2*i/10; r.append((321+12*math.sin(a),38+12*math.cos(a)))
+    return r+[(333,28),(333,16),(333,4)]
 SP=surround(); NS=384; V,F=lathe([(r*K,z*K) for r,z in SP],NS); sur=obj('surround',V,F,BLK); bake.append(('surround',sur))
 # ring front for the bake: inner tip, inner curve, flat, outer curve, outer wall. Same rows as RING_ROWS on the page
 def prof():
@@ -79,7 +82,7 @@ def cut(P,N,I,L): # halve long sides until all are shorter than L, so the light 
 geo=[]
 for m in arm:
     P=np.array(m['pos']).reshape(-1,3); N=np.array(m['nor']).reshape(-1,3); I=np.array(m['idx']).reshape(-1,3)
-    if m['mat'] in('leg','lid','shoe'): P,N,I=cut(P,N,I,9)
+    if m['mat'] in('leg','lid','shoe'): P,N,I=cut(P,N,I,5)
     P=P-[375.38,0,-165]; geo.append((m['mat'],P,N,I))
 for h in HOURS:
     th=math.radians(90-30*h)+math.radians(60); c,s=math.cos(th),math.sin(th); Rm=np.array([[c,-s,0],[s,c,0],[0,0,1]]).T
@@ -103,10 +106,8 @@ def ringwire(r,t,zz):
 for r in(170,162,107,99,15.9,6.35): wires.append(ringwire(r,.55,50.4))
 for i in range(20):
     a=math.radians(9+18*i); d=Vector((math.sin(a),math.cos(a),0)); bpy.ops.mesh.primitive_cylinder_add(radius=.5*K,depth=(172-15.9)*K,vertices=6,location=d*((172+15.9)/2*K)+Vector((0,0,.504)),rotation=d.to_track_quat('Z','Y').to_euler()); wires.append(bpy.context.object)
-fnt=bpy.data.fonts.load(FONT); wires.append(ringwire(213,.9,52)); wires.append(ringwire(180,.9,52))
-for i,n in enumerate([20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5]):
-    cu=bpy.data.curves.new('n','FONT'); cu.body=str(n); cu.font=fnt; cu.size=.31; cu.align_x='CENTER'; cu.align_y='CENTER'; cu.extrude=.006; cu.bevel_depth=.004; cu.resolution_u=3; o=bpy.data.objects.new('n',cu); sc.collection.objects.link(o); a=math.radians(18*i); o.location=(1.965*math.sin(a),1.965*math.cos(a),.52); bpy.context.view_layer.objects.active=o; o.select_set(True); bpy.ops.object.convert(target='MESH'); o=bpy.context.object; o.select_set(False)
-    bb=[o.matrix_world@Vector(c) for c in o.bound_box]; o.location-=Vector(((bb[0].x+bb[6].x)/2-1.965*math.sin(a),(bb[0].y+bb[6].y)/2-1.965*math.cos(a),0)); wires.append(o)
+wires.append(ringwire(213,.9,52)); wires.append(ringwire(180,.9,52))
+NUM=numbers(196.5,52); num=obj('numbers',NUM[0]*K,NUM[2],mat('white',(.8,.8,.78),.4))
 for o in wires: o.data.materials.clear(); o.data.materials.append(STEEL)
 # light: a big soft window high on the left, a cool strip on the right, a little from everywhere
 def area(loc,to,w,h,p,col):
@@ -144,5 +145,5 @@ for n,(i,j) in span.items(): res[n]=a[i:j].copy()
 print(WHICH,'baked %.1f s'%(time.time()-T0),'wall max',res['wall'].max(),'ring',res['ring'].mean(0),flush=True)
 off=0; Wv,Wn,Wi=[],[],[]
 for v,n,i in W: Wv.append(v); Wn.append(n); Wi.append(i+off); off+=len(v)
-np.savez(OUT+'/bake_%s_%s.npz'%(WHICH,A[5]),SP=np.array(SP,float),**{'l|'+k:v for k,v in res.items()},Wv=np.vstack(Wv),Wn=np.vstack(Wn),Wi=np.vstack(Wi),**{'g|%s|%s'%(b[0],q):b[i+1] for b in base for i,q in enumerate('vni')},**{'g|arm%g_%d|%s'%(a[0],a[1],q):a[3+i] for a in arms for i,q in enumerate('vni')})
-json.dump({'arm%g_%d'%(a[0],a[1]):a[2] for a in arms},open(OUT+'/mats_%s.json'%A[5],'w')); print('done %.1f s'%(time.time()-T0))
+np.savez(OUT+'/bake_%s_%s.npz'%(WHICH,A[4]),SP=np.array(SP,float),**{'l|'+k:v for k,v in res.items()},Nv=NUM[0],Nn=NUM[1],Ni=NUM[2],Wv=np.vstack(Wv),Wn=np.vstack(Wn),Wi=np.vstack(Wi),**{'g|%s|%s'%(b[0],q):b[i+1] for b in base for i,q in enumerate('vni')},**{'g|arm%g_%d|%s'%(a[0],a[1],q):a[3+i] for a in arms for i,q in enumerate('vni')})
+json.dump({'arm%g_%d'%(a[0],a[1]):a[2] for a in arms},open(OUT+'/mats_%s.json'%A[4],'w')); print('done %.1f s'%(time.time()-T0))

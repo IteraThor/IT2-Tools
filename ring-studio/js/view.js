@@ -97,7 +97,7 @@ export async function createView(canvas, parts, base) {
     t.minFilter = THREE.LinearMipmapLinearFilter;
     paint.push({ canvas: cv, ctx: cv.getContext("2d"), texture: t });
   }
-  const bodyColor = { value: new THREE.Color(0.1, 0.1, 0.1) };
+  const bodyColor = { value: new THREE.Color(0.1, 0.1, 0.1) }, armColor = { value: new THREE.Color(0.05, 0.051, 0.055) }, armGlow = { value: 0 };
 
   // Everything that belongs to one number of arms.
   const build = (n, [J, bin]) => {
@@ -184,15 +184,35 @@ export async function createView(canvas, parts, base) {
   }
 
   // --- arms, baseplate, wires
+  // The file holds the shape of one arm, after the parts that belong to no arm; here it is turned to all its hours.
+  const shape = (d) => {
+    const step8 = (v) => Math.max(-127, Math.min(127, Math.round(v))); // 128 would turn into -128
+    const p = arr(d.pos), n = arr(d.nor), t = arr(d.idx), hours = d.hours || [], fix = d.hours ? d.fixed : d.count, one = p.length / 3 - fix;
+    const cut = t.findIndex((i) => i >= fix), nt = cut < 0 ? t.length : cut, at = t.length - nt;
+    const pos = new Float32Array(d.count * 3), nor = new Int8Array(d.count * 3), idx = new Uint32Array(nt + at * hours.length), arm = new Uint8Array(d.count);
+    for (let i = 0; i < 3 * fix; i++) { pos[i] = p[i] / 50; nor[i] = n[i]; }
+    idx.set(t.subarray(0, nt));
+    hours.forEach((h, k) => {
+      const a = ((h - hours[0]) / 24) * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a), move = k * one;
+      for (let i = fix; i < fix + one; i++) {
+        const q = 3 * i, o = 3 * (i + move);
+        pos[o] = (p[q] * c + p[q + 1] * s) / 50; pos[o + 1] = (p[q + 1] * c - p[q] * s) / 50; pos[o + 2] = p[q + 2] / 50;
+        nor[o] = step8(n[q] * c + n[q + 1] * s); nor[o + 1] = step8(n[q + 1] * c - n[q] * s); nor[o + 2] = n[q + 2];
+        arm[i + move] = h;
+      }
+      for (let i = 0; i < at; i++) idx[nt + k * at + i] = t[nt + i] + move;
+    });
+    return { pos, nor, idx, arm };
+  };
   const mesh = (d, mat) => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(arr(d.pos), (v) => v / 50), 3));
-    g.setAttribute("normal", new THREE.BufferAttribute(arr(d.nor), 3, true));
-    g.setIndex(new THREE.BufferAttribute(arr(d.idx), 1));
+    const g = new THREE.BufferGeometry(), { pos, nor, idx, arm } = shape(d);
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(nor, 3, true));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
     if (d.room) {
       g.setAttribute("aRoom", new THREE.BufferAttribute(arr(d.room), 3, true));
       g.setAttribute("aLed", new THREE.BufferAttribute(arr(d.led), 3, true));
-      g.setAttribute("aArm", new THREE.BufferAttribute(arr(d.arm), 1));
+      g.setAttribute("aArm", new THREE.BufferAttribute(arm, 1));
     }
     room.add(new THREE.Mesh(g, mat));
   };
@@ -205,11 +225,22 @@ export async function createView(canvas, parts, base) {
     head: "varying vec3 vRoom, vLed, vP;", light: "baked = unpackLight(vRoom, vLed);",
   };
   const pla = new THREE.Color(0.05, 0.051, 0.055);
-  mesh(J.mesh.pla, lit({ color: pla, roughness: 0.48 }, perPoint));
-  mesh(J.mesh.black, lit({ color: new THREE.Color(0.012, 0.012, 0.013), roughness: 0.62 }, perPoint));
+  // the arms with their foot caps can take another color; the plate they stand on and the camera stay dark
+  const armed = (which) => ({
+    ...perPoint, uniforms: { uArm: armColor, uGlow: armGlow }, vertexHead: `${perPoint.vertexHead} varying float vArm;`, vertex: `${perPoint.vertex} vArm = ${which};`,
+    head: `${perPoint.head} varying float vArm; uniform vec3 uArm; uniform float uGlow;`, color: "diffuseColor.rgb = mix(diffuseColor.rgb, uArm + (1.0 - uArm) * 0.07 * uGlow, vArm);",
+    normal: "roughnessFactor = mix(roughnessFactor, 0.48, vArm);",
+  });
+  mesh(J.mesh.pla, lit({ color: pla, roughness: 0.48 }, armed("step(0.5, aArm)")));
+  // black parts of an arm: the caps are the ones near the wall (up to 17 mm), the camera sits above 280 mm
+  mesh(J.mesh.black, lit({ color: new THREE.Color(0.012, 0.012, 0.013), roughness: 0.62 }, armed("step(0.5, aArm) * step(position.z, 60.0)")));
   mesh(J.mesh.steel, lit({ color: 0xb9bbbf, roughness: 0.3, metalness: 1 }, perPoint));
   mesh(J.mesh.glass, lit({ color: new THREE.Color(0.02, 0.01, 0.05), roughness: 0.06, metalness: 0.4 }, { ...perPoint, spec: "3.0" }));
   mesh(J.mesh.wire, lit({ color: 0xc9cbd0, roughness: 0.32, metalness: 1, side: THREE.DoubleSide }, {
+    uniforms: boardLight, vertexHead: "varying vec3 vP;", vertex: "vP = position;", head: "varying vec3 vP; uniform sampler2D tRoom, tLed;", light: fromBoard, spec: "1.0",
+  }));
+
+  mesh(J.mesh.number, lit({ color: 0xf1f0ec, roughness: 0.36 }, {
     uniforms: boardLight, vertexHead: "varying vec3 vP;", vertex: "vP = position;", head: "varying vec3 vP; uniform sampler2D tRoom, tLed;", light: fromBoard, spec: "1.0",
   }));
 
@@ -220,7 +251,7 @@ export async function createView(canvas, parts, base) {
     const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
       uniforms: U, side: THREE.BackSide,
       vertexShader: "varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-      fragmentShader: `${COMMON} varying vec3 vP; void main() { gl_FragColor = vec4(LEDTINT * (0.25 + 6.0 * uLed), 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`,
+      fragmentShader: `${COMMON} varying vec3 vP; void main() { float on = smoothstep(5.9, 2.5, abs(vP.z)); gl_FragColor = vec4(LEDTINT * (0.12 + (0.13 + 6.0 * uLed) * on * on), 1.0); // brightest in the middle, so its rim behind the ring is no dotted line\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`,
     }));
     m.position.z = FRONT_Z - 17;
     room.add(m);
@@ -313,7 +344,16 @@ export async function createView(canvas, parts, base) {
     }
   }
 
-  return { room, pieces };
+  // the arms once more, one by one, to find out whether the pointer is on them; made when first needed
+  let solid = null;
+  const armShapes = () => (solid ||= legs.map((k) => {
+    const pos = [], a = midOf(k) / LEN, half = Math.round(a * 24);
+    for (const d of [J.mesh.pla, J.mesh.black]) { const { pos: p, idx: i, arm: w } = shape(d); for (let t = 0; t < i.length; t += 3) if (w[i[t]] === half) for (let q = 0; q < 3; q++) pos.push(p[3 * i[t + q]], p[3 * i[t + q] + 1], p[3 * i[t + q] + 2]); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
+    return { m: new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), x: Math.sin(a * 2 * Math.PI), y: Math.cos(a * 2 * Math.PI) };
+  }));
+  return { room, pieces, armShapes };
   };
   const rooms = { [arms]: build(arms, first) };
   let now = rooms[arms];
@@ -357,6 +397,17 @@ export async function createView(canvas, parts, base) {
     }
     return best;
   };
+  // is the pointer on an arm? ring: what pick() found there; the nearer of the two counts
+  const onArm = (x, y, ring) => {
+    const b = canvas.getBoundingClientRect();
+    ray.setFromCamera(tmp.set(((x - b.left) / b.width) * 2 - 1, 1 - ((y - b.top) / b.height) * 2), camera);
+    const far = ring ? point(ring.u, ring.v).distanceTo(camera.position) : Infinity;
+    return now.armShapes().some(({ m, x, y }) => {
+      m.position.set(x * OUT_ARM * cam.open, y * OUT_ARM * cam.open, 0);
+      m.updateMatrixWorld();
+      return ray.intersectObject(m).some((h) => h.distance < far);
+    });
+  };
   const project = (u, v, lift = 0.2) => {
     const p = point(u, v, lift), facing = normalAt(u, v).dot(camera.position.clone().sub(p)) > 0;
     p.project(camera);
@@ -364,19 +415,23 @@ export async function createView(canvas, parts, base) {
   };
 
   // --- camera: near = 0 shows everything, 1 is a hand's width away from the ring at clock angle `at`
-  const cam = { at: 0, near: 0, yaw: -0.42, pitch: 0.16, open: 0, room: { top: 0, bottom: 0 } }, goal = structuredClone(cam);
+  // roll turns the picture, so that a word at the side can be read level
+  const cam = { at: 0, near: 0, yaw: -0.42, pitch: 0.16, roll: 0, open: 0, room: { top: 0, bottom: 0 } }, goal = structuredClone(cam);
   const full = new THREE.Vector3(), close = new THREE.Vector3();
+  let farthest = 3000;
   const placeCamera = () => {
     const w = canvas.clientWidth, h = canvas.clientHeight, aspect = w / h;
     const hv = Math.tan((camera.fov * Math.PI) / 360), usable = Math.max(0.3, 1 - (cam.room.top + cam.room.bottom) / h);
     const wide = 1 + 0.17 * cam.open, fit = Math.max((415 * wide) / (hv * usable), ((aspect < 1 ? 470 : 425) * wide) / (hv * aspect)) * 1.03;
+    farthest = fit;
     const n = 1 - (1 - cam.near) ** 1.0, e = n * n * (3 - 2 * n), dist = Math.exp(Math.log(fit) * (1 - e) + Math.log(250) * e);
     const a = cam.at, R = R0 + cam.open * OUT, focus = new THREE.Vector3(R * Math.sin(a), R * Math.cos(a), FRONT_Z - 2), mid = new THREE.Vector3(0, 0, 110);
-    full.copy(mid).lerp(focus, 1 - (1 - e) ** 1.6);
+    full.copy(mid).lerp(focus, 1 - (1 - e) ** 2.8);
     const y = cam.yaw, p = cam.pitch;
     close.set(Math.sin(y) * Math.cos(p), Math.sin(p), Math.cos(y) * Math.cos(p));
     camera.position.copy(full).addScaledVector(close, dist);
     camera.position.z = Math.max(camera.position.z, 60);
+    camera.up.set(Math.sin(cam.roll), Math.cos(cam.roll), 0);
     camera.lookAt(full);
     // keep the ring in the middle of the free space between the bars
     const shift = ((cam.room.bottom - cam.room.top) / 2) * (1 - e * 0.5);
@@ -403,7 +458,7 @@ export async function createView(canvas, parts, base) {
       if (Math.abs(d) > eps) (o[key] += d * f), (moving = true);
       else o[key] = g[key];
     };
-    for (const [key, eps] of [["at", 1e-4], ["near", 1e-4], ["yaw", 1e-4], ["pitch", 1e-4]]) step(cam, goal, key, eps);
+    for (const [key, eps] of [["at", 1e-4], ["near", 1e-4], ["yaw", 1e-4], ["pitch", 1e-4], ["roll", 1e-4]]) step(cam, goal, key, eps);
     step(cam, goal, "open", 1e-3, k * 0.6);
     U.uOpen.value = cam.open;
     for (const p of now.pieces) p.m.matrix.setPosition(p.x * OUT * cam.open, p.y * OUT * cam.open, FRONT_Z);
@@ -431,9 +486,11 @@ export async function createView(canvas, parts, base) {
   resize();
 
   return {
-    paint, px, goal, cam, wake, pick, project,
+    paint, px, goal, cam, wake, pick, onArm, project,
     onFrame: (f) => listeners.push(f),
     setBody: (hex) => (bodyColor.value.set(hex), wake()),
+    setArms: (hex) => (armColor.value.set(hex), wake()),
+    glowArms: (on) => { if (armGlow.value !== +on) { armGlow.value = +on; wake(); } },
     setNight: (on, now = false) => {
       lampGoal = on ? night : day;
       if (now) lamp = { ...lampGoal };
@@ -447,6 +504,14 @@ export async function createView(canvas, parts, base) {
       wake();
     },
     painted: (k) => (paint[k].texture.needsUpdate = true),
+    // how near the camera goes to show so many mm from side to side
+    nearFor: (mm) => {
+      const hv = Math.tan((camera.fov * Math.PI) / 360), dist = Math.max(250, mm / (2 * hv * (canvas.clientWidth / canvas.clientHeight)));
+      const e = Math.min(1, Math.max(0, Math.log(farthest / dist) / Math.log(farthest / 250)));
+      let a = 0, b = 1;
+      for (let i = 0; i < 20; i++) { const n = (a + b) / 2; n * n * (3 - 2 * n) < e ? (a = n) : (b = n); }
+      return Math.min(0.95, a);
+    },
     // mm on the ring per screen pixel around a place
     scaleAt: (u, v) => {
       const a = project(u - 2, v), b = project(u + 2, v);
