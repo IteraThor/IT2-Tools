@@ -3,6 +3,7 @@
 Web page to put words and a simple design on the normal (not WLED) IT2 light ring, for 3 or 4 cameras (4 stand as an X). Round, with a flat, open or extra wide open top for low ceilings, or with an open or extra wide open bottom.
 One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywhere.
 
+- Starts with the design Shift, "IT2 2027" at the top and "YOUR TEXT" at the bottom (`start` in `js/main.js`), or with the last ring of this browser.
 - Art only on the flat front (16.5 mm wide): it is done after three layers.
 - Four filaments at most: color of the ring and three more.
 - "Layout", ring shape: round, flat top, open or extra wide top, open or extra wide bottom (extra wide: ends beside the arms). With 3 arms the first three need the arm at the 3 and an open bottom the one at the 20; choosing a shape sets it, and the menu then shows only that one. Back to round brings the earlier place back. The two open at the bottom (`below` and `widebelow` in the code) are those of the top turned by 180 degrees. Their parts are the real print files (`tools/make_special.py`). Art follows the way of the ring, along the straight top and round its corners; words stay clear of corners and opening. The two short end pieces of the open rings have no number, each fits only at its own end.

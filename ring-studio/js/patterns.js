@@ -307,7 +307,7 @@ const calm = {
       const w = p * (0.3 + 0.75 * rnd(g, k, 2)), v = g.v0 + r * t, a = Math.round((x - w / 2) / q) * q, b = Math.max(a + q, Math.round((x + w / 2) / q) * q);
       bar(g, rnd(g, k, 3) > 0.93 ? 1 : 3, (a + b) / 2 + (r - 1.5) * lean, b - a, lean, v, v + t);
     }, 20);
-  }, [BLACK, RED, WHITE, "#4A4D52"], [["IT2", "Russo One", 0, 10.5, 2], ["180", "Russo One", 6, 10.5, 2]]],
+  }, [BLACK, RED, WHITE, "#4A4D52"], [["IT2 2027", "Russo One", 0, 10.5, 2], ["YOUR TEXT", "Russo One", 6, 10.5, 2]]],
   dial: ["Dial", (g) => around(g, g.L / 60, (i, u) => {
     const big = i % 5 === 0;
     if (free(g, u, 4)) fill(g, big ? 1 : 2, (c) => c.rect(u - (big ? 1 : 0.5) * Math.max(0.8, g.z), g.v1 - (big ? 8 : 4) - 1.5, (big ? 2 : 1) * Math.max(0.8, g.z), big ? 8 : 4));

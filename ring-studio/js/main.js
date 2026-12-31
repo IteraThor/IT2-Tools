@@ -1057,7 +1057,7 @@ async function start() {
   setArms(layoutOf(art));
   view = await createView(stage, base);
   view.setNight(ui.night, true);
-  if (!restored) { art = dressed(art, "pro"); saved = snapshot(); }
+  if (!restored) { art = dressed(art, "shift"); saved = snapshot(); }
   view.onFrame(frameItem);
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.studio = { view, get art() { return art; } };
   Object.assign(view.cam.room, { top: 62, bottom: 170 });
