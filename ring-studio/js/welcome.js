@@ -8,13 +8,13 @@ const isPhone = () => /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent) |
 const $ = (id) => document.getElementById(id), all = (q) => [...document.querySelectorAll(q)], root = document.documentElement;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
-// openLayout, closeLayout: the layout menu; fixed(): is there nothing to choose in it?
-export function createWelcome({ openLayout, closeLayout, fixed }) {
+// openLayout, closeLayout: the layout menu
+export function createWelcome({ openLayout, closeLayout }) {
   const LOCK = () => [$("stage"), $("low"), ...all("header h1, header .acts, [data-kind], [data-arms], #layout, #explode")];
   const STEPS = [
     { ask: () => all("[data-kind]"), bar: ".kinds", title: "Which ring do you want?", text: () => "<b>Normal</b> is the standard light ring. <b>WLED</b> has a color strip inside that lights up the front and the outside." },
     { ask: () => all("[data-arms]"), bar: ".arms", title: "How many cameras?", text: () => "Choose <b>3</b> or <b>4</b>. The ring gets a place for every camera arm." },
-    { ask: () => [$("layout")], bar: ".arms", title: "Choose your layout", text: () => (fixed() ? "Nothing to choose here: this ring is round, and four arms always stand as an X." : "The shape of the ring and where the arms stand. Not sure? Leave it as it is."), last: true },
+    { ask: () => [$("layout")], bar: ".arms", title: "Choose your layout", text: () => "The shape of the ring and where the arms stand. Not sure? Leave it as it is.", last: true },
   ];
   let at = -1, end = null;
   const card = $("tour");
@@ -24,7 +24,7 @@ export function createWelcome({ openLayout, closeLayout, fixed }) {
   }
   function place() {
     if (at < 0) return;
-    const s = STEPS[at], menu = !!s.last && !fixed(), side = menu && innerHeight < 560 && innerWidth < 1100, low = menu && !side && innerWidth < 1100; // the layout menu needs the room below the bar: the card goes to the bottom, on a phone held sideways beside it
+    const s = STEPS[at], menu = !!s.last, side = menu && innerHeight < 560 && innerWidth < 1100, low = menu && !side && innerWidth < 1100; // the layout menu needs the room below the bar: the card goes to the bottom, on a phone held sideways beside it
     card.classList.toggle("low", low);
     card.classList.toggle("side", side);
     root.classList.toggle("beside", side);
@@ -47,7 +47,7 @@ export function createWelcome({ openLayout, closeLayout, fixed }) {
     const text = el("p", { innerHTML: s.text() });
     card.replaceChildren(el("small", { textContent: `Step ${n + 1} of ${STEPS.length}` }), el("h2", { textContent: s.title }), text, el("div", { className: "row" }, ...back, ...(s.last ? [el("button", { className: "go", textContent: "Start designing", onclick: finish })] : [])));
     card.hidden = false;
-    if (s.last && !fixed()) openLayout();
+    if (s.last) openLayout();
     place();
     (s.last ? card.querySelector(".go") : free[0]).focus({ preventScroll: true });
   }

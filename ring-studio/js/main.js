@@ -11,6 +11,7 @@ import { createGuide } from "./guide.js";
 import { createWelcome } from "./welcome.js";
 import { plates } from "./file3mf.js";
 import { isClosed } from "./wled.js";
+import { wledPlates } from "./wled3mf.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -196,14 +197,14 @@ async function pickKind(on) {
     // with colors of their own the main color of the design stays the main color
     else if (art.own && design(id)?.wled.swap) next.colors = [0, 3, 2, 1].map((i) => art.colors[i]);
     inks = [0, 1, 2, 2];               // a word in the third color takes the second
-    Object.assign(next, { wled: true, shape: undefined, place: art.shape ? roundPlace : art.place, back: { pattern: art.pattern, colors: art.colors, shape: art.shape, place: art.place } });
+    Object.assign(next, { wled: true, back: { pattern: art.pattern, colors: art.colors } });
   } else {
     const { back, now } = art;
     delete next.wled; delete next.back; delete next.now; delete next.wide;
     if (back) {
       if (id === now.id) pattern = back.pattern;
       if (JSON.stringify(art.colors) === now.colors) next.colors = back.colors;
-      if (art.place === now.place) Object.assign(next, { shape: back.shape, place: back.place });
+      if (back.shape && !art.shape && art.place === now.place) Object.assign(next, { shape: back.shape, place: back.place }); // from the days when the WLED ring was always round
     }
   }
   next.items = next.items.map((i) => ({ ...i, color: inks?.[i.color] ?? i.color }));
@@ -211,7 +212,7 @@ async function pickKind(on) {
   const own = next.colors, again = (a) => dressed(a, pattern?.id ?? null, pattern);
   art = again(makeRoom(next, old, again({ ...next, items: next.items.filter((i) => i.hour !== undefined) }).items));
   if (!on && !art.own) art.colors = own;
-  if (on) art.now = { id: art.pattern?.id ?? null, colors: JSON.stringify(art.colors), place: art.place };
+  if (on) art.now = { id: art.pattern?.id ?? null, colors: JSON.stringify(art.colors) };
   if (ui.color > (on ? 2 : 3)) ui.color = 1;
   if (!selected()) leave();
   commit();
@@ -224,7 +225,7 @@ let roundPlace;                      // where the person had the arm on the roun
 async function pickArms(arms, place, shape) {
   if (!art.shape) roundPlace = art.place;
   if (arms === 3 && shape) place = placeFor(shape);
-  if (layoutOf({ arms, place, shape }) === layoutOf(art)) return;
+  if (layoutOf({ ...art, arms, place, shape }) === layoutOf(art)) return;
   if (placing) finish();
   const next = { ...art, arms, place, shape }, again = (a) => dressed(a, art.pattern?.id ?? null, art.pattern);
   art = { ...again(makeRoom(next, art, again({ ...next, items: art.items.filter((i) => i.hour !== undefined) }).items)), colors: art.colors };
@@ -237,7 +238,7 @@ async function pickArms(arms, place, shape) {
 // Three arms: one of them points straight at the 11, 6, 3 or 20 of the board, named as in the IT2 manual.
 const PLACES = [{ id: undefined, at: 11, what: "Standard" }, { id: "flipped", at: 6, what: "Turned by 180°" }, { id: "bottom", at: 3, what: "Stand or low ceiling" }, { id: "top", at: 20, what: "Not recommended" }];
 // The other rings. With three arms one of them points at the 3 then, or at the 20 if the ring is open at the bottom.
-const FORMS = [{ id: undefined, name: "Round", what: "The normal ring" }, { id: "flat", name: "Flat top", what: "For low ceilings" }, { id: "open", name: "Open top", what: "Nothing at the top" }, { id: "wide", name: "Extra wide top", what: "Open from arm to arm" }, { id: "below", name: "Open bottom", what: "Nothing below" }, { id: "widebelow", name: "Extra wide bottom", what: "Open from arm to arm" }];
+const FORMS = [{ id: undefined, name: "Round", what: "All the way round" }, { id: "flat", name: "Flat top", what: "For low ceilings" }, { id: "open", name: "Open top", what: "Nothing at the top" }, { id: "wide", name: "Extra wide top", what: "Open from arm to arm" }, { id: "below", name: "Open bottom", what: "Nothing below" }, { id: "widebelow", name: "Extra wide bottom", what: "Open from arm to arm" }];
 const placeFor = (shape) => (/below$/.test(shape) ? "top" : "bottom");
 const form = () => FORMS.find((f) => f.id === (ARMS[layoutOf(art)].shape));
 // the ring with its arms, small; the straight one stands out
@@ -249,10 +250,9 @@ function openPlaces() {
   const choice = (n, on, title, what, go, warn = "") => el("button", { className: warn, disabled: !go, "aria-pressed": String(on), innerHTML: `${miniRing(n)}<span><b>${title}</b><small>${what}</small></span>`, onclick: go, onpointerenter: () => view.fetch(n) });
   const again = (group) => { openPlaces(); box.querySelectorAll(".choices")[group].querySelector('[aria-pressed="true"]').focus({ preventScroll: true }); };
   const three = art.arms === 3, now = form(), back = art.shape ? roundPlace : art.place;
-  if (art.wled) box.replaceChildren(...(three ? [] : [el("p", { textContent: "Four arms always stand as an X." })]), el("p", { className: "last", textContent: "The WLED ring is always round here." }));
-  else box.replaceChildren(el("h2", { textContent: "Ring shape" }), el("div", { className: "choices", role: "group" }, ...FORMS.map((f) => {
+  box.replaceChildren(el("h2", { textContent: "Ring shape" }), el("div", { className: "choices", role: "group" }, ...FORMS.map((f) => {
     const place = f.id ? placeFor(f.id) : back;
-    return choice(layoutOf({ arms: art.arms, place, shape: f.id }), f === now, f.name, f.what, () => {
+    return choice(layoutOf({ ...art, place, shape: f.id }), f === now, f.name, f.what, () => {
       closePops(three || stay ? "places" : ""); // staying open it must not close first, that blinks
       pickArms(art.arms, place, f.id);
       if (three || stay) again(0); // the arm below follows the shape
@@ -260,12 +260,12 @@ function openPlaces() {
   })));
   // the round ring can be turned any way, the others have only one
   const arm = PLACES.find((p) => p.id === art.place);
-  if (three) box[art.wled ? "prepend" : "append"](el("h2", { textContent: "Where does one arm point?" }), el("div", { className: `choices${art.shape ? " one" : ""}`, role: "group" }, ...(art.shape
+  if (three) box.append(el("h2", { textContent: "Where does one arm point?" }), el("div", { className: `choices${art.shape ? " one" : ""}`, role: "group" }, ...(art.shape
     ? [choice(layoutOf(art), true, `At the ${arm.at}`, `The only way for this ring${arm.id === "top" ? ". An arm at the 20 works, but is not recommended" : ""}`, null)]
     : PLACES.map((p) => choice(layoutOf({ ...art, place: p.id }), p === arm, `At the ${p.at}`, p.what, () => {
       closePops(stay ? "places" : "");
       pickArms(3, p.id);
-      if (stay) again(art.wled ? 0 : 1);
+      if (stay) again(1);
       if (p.id === "top") say("An arm at the 20 works, but is not recommended.", 5000);
     }, p.id === "top" ? "warn" : "")))));
   box.hidden = false;
@@ -1091,12 +1091,12 @@ function sheet() {
   $("print").setAttribute("aria-expanded", "true");
 }
 function wledSheet() {
-  const box = $("sheet"), used = usedInks(art), { changes, hours } = estimate(art), names = [...used.map((i) => art.colors[i]), "clear"];
+  const box = $("sheet"), bare = partList().some(isEnd), count = wledPlates(), sum = (front) => count.reduce((s, p) => s + (p.front === front ? p.list.length : 0), 0), fronts = sum(true), backs = sum(false), words = ["", "one", "two", "three"], used = usedInks(art), { changes, hours } = estimate(art), names = [...used.map((i) => art.colors[i]), "clear"];
   const go = el("button", { className: "go", textContent: "Download for Bambu Studio", onclick: () => save(go) });
   box.replaceChildren(
-    el("h2", { textContent: "24 parts, 3 plates" }),
-    el("p", { textContent: `12 front halves on two plates, 12 back halves on the third. Made for ${art.arms} cams${art.arms === 3 ? `, one arm at the ${PLACES.find((p) => p.id === art.place).at}` : ""}. The arms go on the parts ${legNames().join(", ").replace(/, ([^,]+)$/, " and $1")}.` }),
-    el("p", { textContent: `Every front half has its number inside. Seen from the back they run clockwise, like the hours of a clock. The triangle points to the next part. The back halves are all the same, except those for the arms.` }),
+    el("h2", { textContent: `${fronts + backs} parts, ${count.length} plates` }),
+    el("p", { textContent: `${fronts} front halves on ${words[count.filter((p) => p.front).length]} plates, ${backs} back halves on ${count.filter((p) => !p.front).length > 1 ? "two more" : "one more"}. Made for ${art.shape ? `the ${form().name.toLowerCase()} ring and ` : ""}${art.arms} cams${art.arms === 3 ? `, one arm at the ${PLACES.find((p) => p.id === art.place).at}` : ""}. The arms go on the parts ${legNames().join(", ").replace(/, ([^,]+)$/, " and $1")}.` }),
+    el("p", { textContent: `${bare ? "The front halves have their" : "Every front half has its"} number inside. Seen from the back they run clockwise, like the hours of a clock. The triangle points to the next part.${bare ? " The short end piece has none, it fits only at its own end." : ""} The back halves are all the same, except those for the arms${{ flat: " and the two of the flat top", open: " and the two short end pieces", below: " and the two short end pieces" }[art.shape] || (art.shape ? ", and the two at the ends are different too" : "")}.` }),
     el("p", { textContent: "For the 0.4 mm nozzle. Load the filaments in this order:" }),
     el("ol", { className: "ams" }, ...names.map((c, n) => { const li = el("li", { className: c === "clear" ? "clear" : "" }, el("i"), c === "clear" ? `${n + 1} Clear` : String(n + 1)); if (c !== "clear") li.style.setProperty("--c", c); return li; })),
     el("p", { className: "cost", textContent: `About ${Math.round(hours)} hours for all plates, ${changes} filament changes.` }),
@@ -1177,7 +1177,7 @@ $("hide").onclick = () => { hideUi(!bare); $("hide").blur(); };
 $("lamp").onclick = () => { ui.night = !ui.night; view.setNight(ui.night); theme(); store(); };
 $("guide").onclick = () => ($("guidebox").hidden ? openGuide(guide.page) : closePops());
 $("print").onclick = () => { if ($("sheet").hidden) { closePops("sheet"); sheet(); } else closePops(); };
-const welcome = createWelcome({ openLayout: openPlaces, closeLayout: () => closePops(), fixed: () => !!art.wled && art.arms === 4 });
+const welcome = createWelcome({ openLayout: openPlaces, closeLayout: () => closePops() });
 addEventListener("keydown", (e) => {
   if (welcome.on) return;
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && document.activeElement.type !== "range", mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();

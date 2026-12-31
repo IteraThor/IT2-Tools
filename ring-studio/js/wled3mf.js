@@ -1,27 +1,81 @@
-// Print file of the WLED ring: twelve painted front halves on two plates, front face down, and twelve back halves on a
-// third one, wall side down. A front half is one object of several solids: ring color, and clear for the light.
+// Print file of the WLED ring: painted front halves on two plates, front face down, and the back halves on a third one, wall
+// side down (the long ones of the flat top for three arms on a fourth). A front half is one object of several solids: ring
+// color, and clear for the light.
 
 import { zipSync, strToU8 } from "../vendor/fflate.module.js";
 import { num, RELS, TYPES, settingsFor, BED, STEP } from "./file3mf.js";
-import { fileName, flip, isLeg, partList, DEPTH } from "./ring.js";
+import { fileName, flip, isEnd, isLeg, kindOf, partList, way, DEPTH } from "./ring.js";
 
 const FRONT = 5, PITCH = 29.2;       // front halves: like the parts of the normal ring
-const FRONT_BACK = 9, PITCH_BACK = 18.4; // back halves are only 13.7 mm wide, all twelve fit on one plate
+const FRONT_BACK = 9, PITCH_BACK = 18.4;
+const ROUND_LOW = 329.2205;          // lowest y of a round front half, so that short ones lie on the same circle
+// back halves are only 13.7 mm wide, all twelve of a round ring fit on one plate
 // The snaps of the back halves were tested with these settings, so they keep them.
 const TESTED = { wall_generator: "classic", infill_wall_overlap: "15%", initial_layer_line_width: "0.5", min_bead_width: "85%", initial_layer_flow_ratio: "1" };
 
 // Clear pieces print without any hollow, or the light breaks in it and shows patches: walls all the way in, along the ring.
 const SOLID = Object.entries({ wall_loops: "20", sparse_infill_density: "100%" }).map(([k, v]) => `<metadata key="${k}" value="${v}"/>`).join("");
 
-export const wledPlates = () => { const all = partList().map(flip).sort((a, b) => a - b); return [all.slice(0, 6), all.slice(6)]; };
-const title = (n) => `Front ${fileName(n)}${isLeg(flip(n)) ? " (camera arm)" : ""}`;
+// Places on the bed. Round pieces are stacked like bowls: row = which one from the front, turn = degrees to lay a short one
+// straight; the closing wall of a wide end is deeper, the next row keeps away from it. The others have the middle of their mesh at x, y (mm) after a turn of so many degrees, or their left front corner
+// at left, low. Found by a small search, the prime tower and the corner the printer keeps free are left out.
+const FLAT_FRONTS = {                // both long halves of a flat top and the round ones between them
+  3: { wflat3l: [354.2, 133, 162.9], wflat3r: [117.7, 181.4, 113.5], round: [[118.2, 63.1, 121.7], [299.1, 115.6, 99.3]] },
+  4: { wflat4l: [165, 139.5, 127.5], wflat4r: [327.9, 123.8, 182.2], round: [[276.9, 32.8, 99.9], [356.4, 154.2, 30.5], [146.6, 162.3, 129.1]] },
+};
+const FLAT_BACKS = { bflat3r: [294.6, 195.3, 130.4], bflat3l: [115.3, 72.5, 132.6] };
+const LAY = { wwider: -9.7, wwidel: 2.2, bwider: -5.3, bwidel: 5.1 };
+const at = ([turn, x, y]) => ({ turn, x, y });
+// [{ front, list: [{ n or kind, leg, place }] }]
+export function wledPlates() {
+  const all = partList().map(flip).sort((a, b) => a - b), kind = (n) => kindOf(flip(n)), row = (n, i) => ({ n, place: { row: i, turn: LAY[kind(n)] || 0 } });
+  const odd = all.filter((n) => /^w(flat|end)/.test(kind(n))), round = all.filter((n) => !odd.includes(n)), find = (k) => odd.find((n) => kind(n) === k);
+  let fronts;
+  if (way.shape === "flat") {
+    const four = !!find("wflat4r"), { round: free, ...long } = FLAT_FRONTS[four ? 4 : 3], a = round.slice(0, -free.length), b = round.slice(-free.length);
+    fronts = [a.map(row), [...Object.keys(long).map((k) => ({ n: find(k), place: at(long[k]) })), ...b.map((n, i) => ({ n, place: at(free[i]) }))]];
+    if (!four) fronts[0].push({ n: find("wflat3m"), place: { left: 5, low: FRONT + 6 * PITCH + 14 } });
+  } else if (way.shape) {
+    // The closed ends are in ring color where all others are clear, that is 24 more changes of filament: both on one plate.
+    const ends = odd.length ? [] : round.filter((n) => /^wwide/.test(kind(n))), free = round.filter((n) => !ends.includes(n));
+    fronts = odd.length ? [free.slice(0, -3).map(row), free.slice(-3).map(row)] : [free.slice(0, 5).map(row), [...free.slice(5), ...ends].map(row)];
+    // the end pieces of an open ring lie behind the round ones
+    if (odd.length) fronts[1].push({ n: find("wendl"), place: { left: 8, low: 106 } }, { n: find("wendr"), place: { left: 128, low: 110 } });
+  } else { const half = Math.ceil(round.length / 2); fronts = [round.slice(0, half).map(row), round.slice(half).map(row)]; }
+  // back halves: the ones for the arms first
+  const order = (b) => (b.kind === "bleg" ? 0 : b.kind === "bplain" ? 1 : /^bwide/.test(b.kind) ? 2 : b.kind.endsWith("r") ? 3 : 4), backs = [...way.backs].sort((a, b) => order(a) - order(b)), one = [], more = [];
+  backs.forEach(({ kind: k }, i) => {
+    if (FLAT_BACKS[k]) more.push({ kind: k, place: at(FLAT_BACKS[k]) });
+    else one.push({ kind: k, place: /^bend/.test(k) ? { left: k === "bendr" ? 30 : 70, low: FRONT_BACK + (i - (k === "bendl")) * PITCH_BACK + 13 } : /^bflat/.test(k) ? { left: 34, low: FRONT_BACK + i * PITCH_BACK + (k === "bflat4r" ? 12 : 18) } : { row: i + (k === backs.at(-1).kind && LAY[k] ? 0.7 : 0), turn: LAY[k] || 0 } });
+  });
+  return [...fronts.map((list) => ({ front: true, list })), { front: false, list: one }, ...(more.length ? [{ front: false, list: more }] : [])];
+}
+const title = (n) => (isEnd(flip(n)) ? `Front end piece beside ${fileName([n + 1, n - 1].find((m) => kindOf(flip(m))))}` : `Front ${fileName(n)}${isLeg(flip(n)) ? " (camera arm)" : ""}`);
+const BACKS = { bleg: "Back (camera arm)", bplain: "Back", bwider: "Back, end right (camera arm)", bwidel: "Back, end left (camera arm)", bendr: "Back end piece, right", bendl: "Back end piece, left" };
+const backTitle = (k) => BACKS[k] || `Back, flat top ${k.endsWith("r") ? "right" : "left"}`;
+// how the points of these meshes get to a place on the bed; over: turned over, wall side down
+function mover(meshes, place, pitch, over) {
+  const c = Math.cos(((place.turn || 0) * Math.PI) / 180), s = Math.sin(((place.turn || 0) * Math.PI) / 180), low = over ? -1 : 1, box = (go) => {
+    const b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const { pos } of meshes) for (let i = 0; i < pos.length; i += 3) { const [x, y] = go(pos[i], pos[i + 1]); if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; }
+    return b;
+  };
+  const z = over ? (q) => DEPTH - q : (q) => q;
+  if (place.row !== undefined) {     // x = 0 of the mesh goes to the middle of the bed
+    const go = (x, y) => [x * c - y * s, low * (x * s + y * c)], lo = over ? box(go)[1] : ROUND_LOW;
+    return { to: (x, y, q) => { const p = go(x, y); return [p[0], p[1] - lo, z(q)]; }, x: BED / 2 - 0.4, y: pitch[0] + place.row * pitch[1] };
+  }
+  const b = box((x, y) => [x, low * y]), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2;
+  if (place.left !== undefined) return { to: (x, y, q) => [x - b[0], low * y - b[1], z(q)], x: place.left, y: place.low };
+  return { to: (x, y, q) => { const X = x - mx, Y = low * y - my; return [X * c - Y * s, X * s + Y * c, z(q)]; }, x: place.x, y: place.y };
+}
 
-// fronts: [{ n, solids: [{ name, mesh, codes, clear }] }], backs: { leg, plain } meshes; colors: ring, art ..., clear last
+// fronts: [{ n, solids: [{ name, mesh, codes, clear }] }], backs: { kind: mesh }; colors: ring, art ..., clear last
 export function buildWled(fronts, backs, colors, tpl, first = null) {
   const files = [], add = (s) => files.push(strToU8(s)), clear = colors.length;
   add(`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-${tpl.settings.version}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">IT2 WLED ring</metadata><resources>`);
   let id = 0, serial = 100, items = "", objects = "";
-  const inst = ["", "", ""];
+  const list = wledPlates(), inst = list.map(() => "");
   // a mesh as a solid; to: where a point goes
   const solid = (name, mesh, codes, to) => {
     let out = [`<object id="${++id}" type="model" name="${name}"><mesh><vertices>`];
@@ -43,29 +97,28 @@ export function buildWled(fronts, backs, colors, tpl, first = null) {
       inst[plate] += `<model_instance><metadata key="object_id" value="${me}"/><metadata key="instance_id" value="${i}"/><metadata key="identify_id" value="${(serial += 11)}"/></model_instance>`;
     });
   };
-  const list = wledPlates(), lowest = (l) => { let lo = Infinity; for (const m of l) for (let i = 1; i < m.pos.length; i += 3) lo = Math.min(lo, m.pos[i]); return lo; };
   for (const { n, solids } of fronts) {
-    const plate = list.findIndex((l) => l.includes(n)), lo = lowest(solids.map((s) => s.mesh));
-    object(title(n), solids.map((s) => ({ ...s, id: solid(s.name, s.mesh, s.codes, (x, y, z) => [x, y - lo, z]) })), [{ plate, x: BED / 2 - 0.4, y: FRONT + list[plate].indexOf(n) * PITCH }]);
+    const plate = list.findIndex((p) => p.front && p.list.some((q) => q.n === n)), { to, x, y } = mover(solids.map((s) => s.mesh), list[plate].list.find((q) => q.n === n).place, [FRONT, PITCH]);
+    object(title(n), solids.map((s) => ({ ...s, id: solid(s.name, s.mesh, s.codes, to) })), [{ plate, x, y }]);
   }
-  // back halves: turned over; the ones for the arms first
-  const legs = partList().filter(isLeg).length;
-  for (const [kind, name, from, to] of [["leg", "Back (camera arm)", 0, legs], ["plain", "Back", legs, partList().length]]) {
-    let hi = -Infinity;
-    const m = backs[kind];
-    for (let i = 1; i < m.pos.length; i += 3) hi = Math.max(hi, m.pos[i]);
-    object(name, [{ name, id: solid(name, m, null, (x, y, z) => [x, hi - y, DEPTH - z]) }], Array.from({ length: to - from }, (_, i) => ({ plate: 2, x: BED / 2 - 0.4, y: FRONT_BACK + (from + i) * PITCH_BACK })), TESTED);
+  // back halves: turned over; the same ones are one object with many copies
+  const same = new Map();
+  list.forEach(({ front, list: l }, plate) => { if (!front) for (const { kind, place } of l) { if (!same.has(kind)) same.set(kind, []); same.get(kind).push({ plate, place }); } });
+  for (const [kind, l] of same) {
+    const m = backs[kind], name = backTitle(kind), go = l.map(({ plate, place }) => ({ plate, ...mover([m], place, [FRONT_BACK, PITCH_BACK], true) }));
+    object(name, [{ name, id: solid(name, m, null, go[0].to) }], go, TESTED);
   }
   add(`</resources><build>${items}</build></model>`);
   const model = new Uint8Array(files.reduce((s, f) => s + f.length, 0));
   files.reduce((o, f) => (model.set(f, o), o + f.length), 0);
-  const names = [...list.map((l) => `Fronts ${fileName(l[0])} to ${fileName(l.at(-1))}`), "All backs"];
+  const range = (l) => { const n = l.map((q) => q.n).filter((q) => !isEnd(flip(q))).sort((p, q) => p - q), gap = n.some((q, i) => i && q - n[i - 1] > 1 && partList().map(flip).some((o) => o > n[i - 1] && o < q)); return gap ? n.map(fileName).join(", ") : `${fileName(n[0])} to ${fileName(n.at(-1))}`; };
+  const bare = list.filter((p) => !p.front).length > 1, names = list.map((p) => (p.front ? `Fronts ${range(p.list)}` : !bare ? "All backs" : p.list.some((q) => q.kind === "bplain") ? "Round backs" : "Backs of the flat top"));
   const plateXml = names.map((n, i) => `<plate><metadata key="plater_id" value="${i + 1}"/><metadata key="plater_name" value="${n}"/><metadata key="locked" value="false"/>${inst[i]}</plate>`).join("");
   return zipSync({
     "[Content_Types].xml": strToU8(TYPES),
     "_rels/.rels": strToU8(RELS),
     "3D/3dmodel.model": model,
     "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${objects}${plateXml}</config>`),
-    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, false, 3, first), null, 1)),
+    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, false, list.length, first), null, 1)),
   }, { level: 6 });
 }

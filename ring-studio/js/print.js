@@ -1,9 +1,9 @@
 // From the art to the print file, and what it will cost in color changes and time.
 
-import { PARTS, parts, partList, kindOf, isLeg, flip, engraved, midOf, lenOf, way, line, lineLow, R0, FLAT_IN, LINE_IN, LINE_OUT, FLAT_V0, BAND, CURVE } from "./ring.js";
+import { PARTS, parts, partList, kindOf, isLeg, flip, engraved, fromBed, lineStart, lineEnd, way, line, lineLow, FLAT_IN, LINE_IN, LINE_OUT, FLAT_V0, FLAT_V1, BAND, CURVE } from "./ring.js";
 import { labelsOf, closedLine } from "./art.js";
 import { cutPart } from "./cut.js";
-import { engrave, INSIDE } from "./engrave.js";
+import { engrave, insideOf } from "./engrave.js";
 import { build3mf, plates } from "./file3mf.js";
 import { buildWled, wledPlates } from "./wled3mf.js";
 import { lineMesh, piecesOf, isClosed } from "./wled.js";
@@ -47,18 +47,21 @@ export function estimate(art, fine = false) {
   return { changes, hours: fine ? 48.1 * size + changes * 0.071 + (edge / 2000) * 0.098 : 12.57 * size + changes * 0.037 + (edge / 2000) * 0.057 };
 }
 
+// all plates in one color with the clear filament, for 3 and 4 cams (sliced)
+const WLED_HOURS = { round: [19.05, 19.05], flat: [18.8, 19.03], open: [15.9, 17.48], wide: [14.54, 16.18] };
 function estimateWled(art) {
   let changes = 0, edge = 0;
-  for (const plate of wledPlates()) {
+  for (const plate of wledPlates().filter((p) => p.front)) {
     let bits = 0;
-    for (const n of plate) {
+    for (const { n } of plate.list) {
       const { L, w, h } = rough(art, flip(n));
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = y * w + x; bits |= 1 << L[q]; edge += (x > 0 && L[q] !== L[q - 1]) + (y > 0 && L[q] !== L[q - w]); }
     }
     changes += 3 * ([0, 1, 2, 3].filter((i) => bits & (1 << i)).length - 1);
   }
-  const light = !line.front ? 4 : art.side === false ? 22 : 26; // changes only for the clear filament, on all plates (sliced)
-  return { changes: changes + light, hours: 19.05 + changes * 0.037 + (edge / 2000) * 0.057 };
+  const ends = way.shape && way.shape !== "flat" && art.side !== false ? 24 : 0; // the closed ends are in ring color beside the clear band
+  const light = (!line.front ? 4 : art.side === false ? 22 : 26) + ends; // changes only for the clear filament, on all plates (sliced)
+  return { changes: changes + light, hours: WLED_HOURS[way.shape ? way.shape.replace("below", "") || "open" : "round"][art.arms === 4 ? 1 : 0] - (/^(open|wide|below)/.test(way.shape) && art.side === false ? 1.2 : 0) + changes * 0.037 + (edge / 2000) * 0.057 };
 }
 
 let template;
@@ -87,14 +90,18 @@ async function makeWled(art, progress) {
   const used = usedInks(art), slot = [0, 0, 0, 0], out = [], closed = closedLine(art), all = partList().map(flip).sort((a, b) => a - b);
   used.forEach((ink, i) => (slot[ink] = i));
   for (const n of all) {
-    const k = flip(n), { front, others } = parts[kindOf(k)], mid = midOf(k), long = lenOf(k), bits = piecesOf(closed, mid, long);
+    const k = flip(n), kind = kindOf(k), { front, others } = parts[kind];
     await new Promise((r) => setTimeout(r));
-    // on the edge between the two pieces, where the line is closed (R0 / 1000 = a hair along the ring)
-    const touches = (x, y) => Math.abs(Math.hypot(x, y) - LINE_IN) < 0.02 && isClosed(closed, mid + Math.atan2(-x, y) * R0);
-    const { mesh, codes } = cutPart(engrave(front, engraved(n), "plain", INSIDE), art, k, slot, false, { top: lineLow(), touches });
+    // on the edge between the two pieces, where the line is closed: beside the line, or at its end on an open ring
+    const touches = (x, y) => {
+      const { u, v } = fromBed(k, x, y), r = v + FLAT_IN, near = (a, b) => Math.abs(a - b) < 0.02;
+      return (near(r, LINE_IN) || (r > LINE_IN && r < LINE_OUT + 0.02 && [lineStart(k), lineEnd(k)].some((e, i) => near(e, u) && e !== (i ? way.parts[k].b : way.parts[k].a)))) && isClosed(closed, u);
+    };
+    // with a round end the front goes on beyond the line and around its end
+    const { mesh, codes } = cutPart(engrave(front, engraved(n), kind, insideOf(kind, front.at)), art, k, slot, false, { top: /^w(end|wide)/.test(kind) ? FLAT_V1 : lineLow(), touches });
     const solids = [{ name: "Front", mesh, codes }];
-    for (const b of bits) {
-      const m = lineMesh(b.a <= -long / 2 + 0.01 ? -Infinity : b.a, b.b >= long / 2 - 0.01 ? Infinity : b.b, R0);
+    for (const b of piecesOf(closed, k)) {
+      const m = lineMesh(k, b.a, b.b);
       if (b.closed) solids.push({ name: "Light line, closed", ...cutPart(m, art, k, slot, false, { top: FLAT_V0 + LINE_OUT - FLAT_IN, touches }) });
       else solids.push({ name: "Light line", mesh: m, clear: true });
     }
@@ -103,7 +110,7 @@ async function makeWled(art, progress) {
     progress?.(out.length / (all.length + 1));
   }
   await new Promise((r) => setTimeout(r));
-  const bytes = buildWled(out, { leg: parts.bleg, plain: parts.bplain }, [...used.map((i) => art.colors[i]), CLEAR], template, firstLayer(false, true));
+  const bytes = buildWled(out, parts, [...used.map((i) => art.colors[i]), CLEAR], template, firstLayer(false, true));
   progress?.(1);
   return bytes;
 }

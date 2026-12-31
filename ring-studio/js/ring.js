@@ -1,4 +1,4 @@
-import { lineMesh } from "./wled.js";
+import { roundLine } from "./wled.js";
 
 // Shape of the ring's front, measured on the print file (mm).
 //
@@ -9,7 +9,7 @@ import { lineMesh } from "./wled.js";
 //
 // Besides the round ring there are three for low ceilings, all with an arm pointing at the 3 or with four arms: a flat
 // top, an open one, and an extra wide open one that ends beside the arms. "below" and "widebelow" are the two open ones
-// upside down, with an arm at the 20 or four. On those the strip follows the real way of the ring: along the straight top and round its
+// upside down, with an arm at the 20 or four. The WLED ring comes in all of them too. On those the strip follows the real way of the ring: along the straight top and round its
 // corners, or from one end of the opening to the other; with the opening at the bottom u starts at 6 o'clock. LEN is its length.
 export const R0 = 353.725;          // middle of the flat front
 export const ROUND = 2 * Math.PI * R0; // once around the round ring, 2222.5 mm
@@ -40,19 +40,18 @@ export const ARMS = {
 export const SHAPES = ["flat", "open", "wide"];
 for (const base of ["3-bottom", "4"]) for (const shape of SHAPES) ARMS[`${base}-${shape}`] = { ...ARMS[base], shape };
 for (const base of ["3-top", "4"]) for (const shape of ["below", "widebelow"]) ARMS[`${base}-${shape}`] = { ...ARMS[base], shape };
-for (const base of ["3", "3-flipped", "3-bottom", "3-top", "4"]) ARMS[`${base}-wled`] = { ...ARMS[base], wled: true };
+for (const n of Object.keys(ARMS)) ARMS[`${n}-wled`] = { ...ARMS[n], wled: true };
 export const sceneOf = (n) => n.replace(/-wled$/, ""); // the room around it is the same
 export const layoutOf = (art) => {
   const base = art.arms === 4 ? "4" : ARMS[`3-${art.place}`] ? `3-${art.place}` : "3";
-  if (art.wled) return `${base}-wled`;
-  return ARMS[`${base}-${art.shape}`] ? `${base}-${art.shape}` : base;
+  return (ARMS[`${base}-${art.shape}`] ? `${base}-${art.shape}` : base) + (art.wled ? "-wled" : "");
 };
 
 // --- the way of a ring
 const BESIDE = 0.5881;               // degrees: a part's middle lies so far beside the place it is made for (tools/make_special.py)
 const wide = (a) => a - 3.13;        // the extra wide ring ends beside the arm: middle of its round end, degrees from the top
 function wayOf(name) {
-  const { legs, turn, shape, wled } = ARMS[name], four = turn > 0, edge = four ? 30 : 45, off = shape ? BESIDE : wled ? SHIFT : 0, base = /below$/.test(shape) ? 180 : 0, ends = /^wide/.test(shape), w = { name, legs, turn, shape, wled, off, base, parts: [] }; // base: where the strip starts, degrees
+  const { legs, turn, shape, wled } = ARMS[name], four = turn > 0, edge = four ? 30 : 45, off = wled ? SHIFT : shape ? BESIDE : 0, base = /below$/.test(shape) ? 180 : 0, ends = /^wide/.test(shape), w = { name, legs, turn, shape, wled, off, hour: wled ? 0 : off, base, parts: [] }; // hour: the same for the places of words; base: where the strip starts, degrees
   if (shape === "flat") {            // numbers of scripts/light ring/variants/variants_fusion.py
     const top = four ? 323.5 : 269.1, a = (edge - (four ? 0.39 : 0.32)) * RAD, rho = (top - WALL * Math.cos(a)) / (1 - Math.cos(a));
     Object.assign(w, { a, y: top - TIP, cx: (WALL - rho) * Math.sin(a), q: rho - TIP }); // straight at height y up to cx, then a corner of radius q round by a
@@ -66,7 +65,8 @@ function wayOf(name) {
   for (let k = 0; k < PARTS; k++) {
     const deg = (k + turn) * 30, from = (deg - base + 360) % 360, mid = Math.min(from, 360 - from), first = from < 180; // first: clockwise from the start of the strip
     let p = { kind: (wled ? "w" : "") + (legs.includes(k) ? "leg" : "plain"), mid: shape ? undefined : (k + turn + off / 30) * PART_LEN, a: u(deg + off) - PART_LEN / 2, b: u(deg + off) + PART_LEN / 2, place: deg + off, dir: wled ? deg + off : deg };
-    if (shape === "flat" && mid < edge + 1) {
+    if (wled && shape) p = frontOf(w, k, p, edge, (k + base / 30) % PARTS);
+    else if (shape === "flat" && mid < edge + 1) {
       if (k !== (four ? (first ? 0 : 11) : first ? 1 : 11)) p = null;
       else p = { kind: `flat${four ? 4 : 3}${first ? "r" : "l"}`, a: first ? 0 : u(360 - edge + off), b: first ? u(edge + off) : w.len, place: 0, dir: first ? edge / 2 : -edge / 2 };
     } else if ((shape === "open" || shape === "below") && mid < edge + 1) {
@@ -78,8 +78,34 @@ function wayOf(name) {
     }
     w.parts.push(p);
   }
+  // The back halves of the WLED ring stand like the parts of the normal one. place: how far the mesh is turned
+  if (wled) w.backs = shape
+    ? wayFor(name.replace("-wled", "")).parts.flatMap((p, k) => (p ? [{ ...p, k, kind: `b${p.kind}`, place: /^(flat|end)/.test(p.kind) ? p.place : (k + turn) * 30, dir: /^(flat|end)/.test(p.kind) ? p.dir : (k + turn) * 30 }] : []))
+    : w.parts.map((p, k) => ({ ...p, k, kind: legs.includes(k) ? "bleg" : "bplain", place: (k + turn) * 30, dir: (k + turn) * 30 }));
   w.order = w.parts.flatMap((p, k) => (p ? [k] : [])).sort((a, b) => w.parts[a].a - w.parts[b].a); // along the strip
   return w;
+}
+// The front halves of the flat and open WLED rings. They stand a quarter of a part further round than the back halves, so the
+// one with the left arm would reach above a flat top: there it is one piece with the corner or the end. The seams on the flat
+// top are 90 mm right and 100 mm left of the middle (3 arms) or 45 mm left of it (4). j: number of the place from the start of the strip
+const FLAT_SEAMS = { 3: [90, -100], 4: [-45] };
+function frontOf({ u, shape, turn, base, len }, k, p, edge, j) {
+  const four = turn > 0, right = four ? 0 : 1, end = base + edge + SHIFT, start = base + 360 - edge - 15 - SHIFT;
+  if (shape === "flat") {
+    const x = FLAT_SEAMS[four ? 4 : 3];
+    if (k === right) return { ...p, kind: four ? "wflat4r" : "wflat3r", a: x[0], b: u(end), place: 0, dir: edge / 2 };
+    if (k === 10) return { ...p, kind: four ? "wflat4l" : "wflat3l", a: u(start), b: len + x.at(-1), place: 0, dir: -edge / 2 - 15 };
+    if (k === 0) return { ...p, kind: "wflat3m", a: x[1], b: x[0], place: 0, dir: 0 };
+    return k === 11 ? null : p;
+  }
+  if (/^wide/.test(shape)) {         // the arms stand at the ends
+    if (j === right + 1) return { ...p, kind: "wwider", a: 0, place: p.place - SHIFT, dir: p.place - SHIFT };
+    if (j === 10) return { ...p, kind: "wwidel", b: len, place: p.place - SHIFT, dir: p.place - SHIFT };
+    return j <= right || j === 11 ? null : p;
+  }
+  if (j === right) return { ...p, kind: "wendr", a: 0, b: u(end), place: base + edge - 45, dir: base + edge };
+  if (j === 10) return { ...p, kind: "wendl", a: u(start), b: len, place: base + 45 - edge, dir: base - edge };
+  return j < right || j === 11 ? null : p;
 }
 const ways = new Map(), wayFor = (n) => { if (!ways.has(n)) ways.set(n, wayOf(n)); return ways.get(n); };
 export let arms = "3";
@@ -91,7 +117,7 @@ export function within(n, f) { const old = arms; setArms(n); try { return f(); }
 // parts of this ring, clockwise from the top as seen from the front
 export const partList = () => way.parts.flatMap((p, k) => (p ? [k] : []));
 export const kindOf = (k) => way.parts[k]?.kind;
-export const isEnd = (k) => /^end/.test(kindOf(k) || "");
+export const isEnd = (k) => /^(end|wendr)/.test(kindOf(k) || "");
 export const isLeg = (k) => ARMS[arms].legs.includes(k);
 export const startOf = (k) => way.parts[k].a;
 export const lenOf = (k) => way.parts[k].b - way.parts[k].a;
@@ -102,7 +128,7 @@ export const armAt = (k) => way.u((k + ARMS[arms].turn) * 30);     // the arm it
 export function partAt(u) {
   if (!way.shape) return (((Math.round(u / PART_LEN - ARMS[arms].turn - way.off / 30) % PARTS) + PARTS) % PARTS);
   u = ((u % LEN) + LEN) % LEN;
-  return way.order.find((k) => u < way.parts[k].b + 1e-6) ?? way.order.at(-1);
+  return way.order.find((k) => u < way.parts[k].b + 1e-6) ?? (way.parts[way.order[0]].a < 0 ? way.order[0] : way.order.at(-1)); // on a flat WLED ring a part lies across 12 o'clock
 }
 export const joints = () => partList().filter((k) => !(way.tip && way.parts[k].b === LEN)).map((k) => way.parts[k].b % LEN);
 export const onJoint = (u) => joints().some((j) => Math.abs(((u - j + 1.5 * LEN) % LEN) - LEN / 2) < 0.5);
@@ -119,20 +145,20 @@ export function hourAt(h) {
   h = ((h % 12) + 12) % 12;
   if (!way.shape) return (LEN * h) / 12;
   if (way.shape === "flat") {
-    const e = ARMS[arms].turn ? 1 : 1.5, u = way.u(30 * e + way.off), v = way.u(360 - 30 * e + way.off);
+    const e = ARMS[arms].turn ? 1 : 1.5, u = way.u(30 * e + way.hour), v = way.u(360 - 30 * e + way.hour);
     if (h < e) return (u * h) / e;
     if (h > 12 - e) return v + ((LEN - v) * (h - 12 + e)) / e;
   }
-  return Math.min(LEN, Math.max(0, way.u(30 * h + way.off)));
+  return Math.min(LEN, Math.max(0, way.u(30 * h + way.hour)));
 }
 export function clockAt(u) {
   if (!way.shape) return (u * 12) / LEN;
   if (way.shape === "flat") {
-    const e = ARMS[arms].turn ? 1 : 1.5, a = way.u(30 * e + way.off), b = way.u(360 - 30 * e + way.off);
+    const e = ARMS[arms].turn ? 1 : 1.5, a = way.u(30 * e + way.hour), b = way.u(360 - 30 * e + way.hour);
     if (u < a) return (u * e) / a;
     if (u > b) return 12 - e + ((u - b) * e) / (LEN - b);
   }
-  return (((u - LEN / 2) / R0 / RAD + 180 + way.base - way.off) / 30 + 12) % 12;
+  return (((u - LEN / 2) / R0 / RAD + 180 + way.base - way.hour) / 30 + 12) % 12;
 }
 // between 3 and 9 o'clock: words stand the other way round there
 export function isLow(u) {
@@ -225,6 +251,12 @@ export function fromV(v) {
   return { r: FLAT_IN + v - CURVE, z: 0, nr: 0, nz: -1 };
 }
 
+// The clear line of the WLED ring ends where the round end of an open ring starts
+export const lineStart = (k) => (way.tip && way.parts[k].a === 0 ? TIP : way.parts[k].a);
+export const lineEnd = (k) => (way.tip && way.parts[k].b === LEN ? LEN - TIP : way.parts[k].b);
+// where the way of a flat top bends, along the strip: [from, to] of both corners
+export const corners = () => (way.shape === "flat" ? [[way.cx, way.cx + way.q * way.a], [LEN - way.cx - way.q * way.a, LEN - way.cx]] : []);
+
 const base = new URL("../model/", import.meta.url);
 async function load(name) {
   const [meta, bin] = await Promise.all([
@@ -233,22 +265,23 @@ async function load(name) {
   ]);
   return Object.assign(parts, unpack(meta, bin));
 }
-let special = null, wled = null;
+let special = null, wled = null, wledSpecial = null;
 // the front halves of the WLED ring come in pieces, for two filaments: { front, others: [{ pos, tri, clear }] } beside the whole one
 function joinPieces() {
-  for (const n of ["wleg", "wplain"]) {
-    const others = Object.keys(parts).filter((k) => k.startsWith(`${n}.`) && k !== `${n}.front`).map((k) => parts[k]), all = [parts[`${n}.front`], lineMesh(-Infinity, Infinity, R0), ...others];
+  for (const n of Object.keys(parts).filter((k) => k.endsWith(".front")).map((k) => k.slice(0, -6)).filter((k) => !parts[k])) {
+    const front = parts[`${n}.front`], others = Object.keys(parts).filter((k) => k.startsWith(`${n}.`) && /\d$/.test(k)).map((k) => parts[k]), all = [front, parts[`${n}.line`] || roundLine(PART_LEN, R0), ...others];
     const pos = new Float32Array(all.reduce((s, p) => s + p.pos.length, 0)), tri = new Uint32Array(all.reduce((s, p) => s + p.tri.length, 0));
     let a = 0, b = 0;
     for (const p of all) { pos.set(p.pos, a); for (let i = 0; i < p.tri.length; i++) tri[b + i] = p.tri[i] + a / 3; a += p.pos.length; b += p.tri.length; }
-    parts[n] = { pos, tri, front: all[0], others };
+    parts[n] = { pos, tri, front, others, at: front.at };
   }
 }
 // the parts a layout needs: those of the flat and open rings only come when somebody wants them
 export async function loadParts(n) {
   if (!parts.plain) await load("ring");
   if (ARMS[n].wled && !parts.wleg) await (wled ||= load("wled").then(joinPieces).catch((e) => { wled = null; throw e; }));
-  if (ARMS[n].shape && !parts.endr) await (special ||= load("special").catch((e) => { special = null; throw e; }));
+  if (ARMS[n].wled && ARMS[n].shape && !parts.wendl) await (wledSpecial ||= load("wled-special").then(joinPieces).catch((e) => { wledSpecial = null; throw e; }));
+  if (ARMS[n].shape && !ARMS[n].wled && !parts.endr) await (special ||= load("special").catch((e) => { special = null; throw e; }));
   return parts;
 }
 export const unpack = (meta, bin) => Object.fromEntries(Object.entries(meta).filter(([, m]) => m.vertices).map(([n, m]) => [n, { pos: new Float32Array(bin, m.pos, m.vertices * 3), tri: new Uint32Array(bin, m.idx, m.triangles * 3), at: m.at, clear: !!m.clear }]));

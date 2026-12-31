@@ -1,7 +1,7 @@
 // Where the words of a design go when the camera arms stand somewhere else. Designs are made for arms at 1, 5 and
 // 9 o'clock, with words at full hours: 12 and 6 for the big ones, 2, 4, 8 and 10 for small ones.
 
-import { ARMS, LEN, ROUND, within, layoutOf, blocked, hourAt, clockAt, hasHour } from "./ring.js";
+import { ARMS, LEN, ROUND, within, layoutOf, sceneOf, blocked, hourAt, clockAt, hasHour } from "./ring.js";
 import { boxOf, copiesOf } from "./art.js";
 import { beside } from "./layout.js";
 
@@ -9,6 +9,7 @@ const wrap = (u) => u - LEN * Math.round(u / LEN);
 
 // hours: all hours the design has words for. Gives hour -> { clock, repeat }
 export function seatsFor(layout, hours) {
+  layout = sceneOf(layout);          // normal and WLED ring: the same places
   const open = /-(open|wide)$/.test(layout), twice = { clock: 3, repeat: 2 }; // twice: at 3 and 9 o'clock
   if (layout[0] === "4") return (h) => ((open && h === 0) || (/below$/.test(layout) && h === 6) ? twice : { clock: { 2: 3, 4: 3, 8: 9, 10: 9 }[h] ?? h, repeat: 1 }); // between the arms: 12, 3, 6, 9
   // nothing at the top and an arm at the bottom: the two big words go to the sides, the small ones below them

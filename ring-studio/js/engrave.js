@@ -9,9 +9,15 @@ const FLOOR = 27;                    // mm: the back is printed up to 27.4; two 
 const GRID = 1e4, Y0 = 345;
 // where the digits stand: on = does this point belong to the face, top and deep = its height and that of the floor, mid and high in mm across the ring
 const BACK = { on: (x, y, z) => z > DEPTH - 0.004, top: () => DEPTH, deep: () => FLOOR, mid: 361.7, high: 6 }; // the middle of the outer band (r 357.4 to 366)
-// WLED ring: on the slope inside a front half, the only place that is wide enough. 0.6 mm deep, because the slope prints in steps
-const slope = (x, y) => 7.67 - (Math.hypot(x, y) - 346.48) * 0.252663;
-export const INSIDE = { on: (x, y, z) => { const r = Math.hypot(x, y); return r > 346.4 && r < 352.1 && Math.abs(z - slope(x, y)) < 0.004; }, top: slope, deep: (x, y) => slope(x, y) - 0.6, mid: 349.25, high: 4.6 };
+// WLED ring: on the slope inside a front half, the only place that is wide enough. 0.6 mm deep, because the slope prints in steps.
+// The parts of the flat and open rings have it on their round piece, so many degrees clockwise from the top of their mesh. at:
+// where that mesh lies
+const TURN = { wflat3r: 48.6, wflat3l: -52.5, wflat4r: 33.6, wflat4l: -37.5, wendl: -52.5, wwider: 7.5, wwidel: -2.6 };
+const slope = (r) => 7.67 - (r - 346.48) * 0.252663;
+export function insideOf(kind, at = [0, 0]) {
+  const r = kind === "wflat3m" ? (x, y) => y : (x, y) => Math.hypot(x + at[0], y + at[1]), top = (x, y) => slope(r(x, y)); // the flat part is stored where y is what the radius is elsewhere
+  return { on: (x, y, z) => { const q = r(x, y); return q > 346.4 && q < 352.1 && Math.abs(z - slope(q)) < 0.004; }, top, deep: (x, y) => top(x, y) - 0.6, mid: 349.25, high: 4.6, side: -(TURN[kind] || 0) * (Math.PI / 180), at: kind === "wflat3m" ? [0, 0] : at };
+}
 const SIDE = -7 * (Math.PI / 180);   // beside the seat of the arm, left as seen from behind; on the left leg end of the extra wide ring there is only room on the right
 const APART = 0.7;                   // mm more between two digits
 
@@ -29,11 +35,11 @@ export function engrave(mesh, text, part = "plain", face = BACK) {
   const at = (i) => { const v = M.add(Math.round(pos[3 * i] * GRID), Math.round((pos[3 * i + 1] - Y0) * GRID)); if (old.has(v) && old.get(v) !== i) throw new Error("two points in one place"); old.set(v, i); return v; };
   for (const s of sides) { const [a, b] = s.split(",").map(Number); if (!sides.has(b + "," + a)) border.push([at(a), at(b)]); }
 
-  const wide = [...text].reduce((s, c) => s + MARKS[c].w * S + APART, -APART), side = face !== BACK || /^flat/.test(part) ? 0 : part === "widel" ? -SIDE : SIDE, sin = Math.sin(side), cos = Math.cos(side);
+  const wide = [...text].reduce((s, c) => s + MARKS[c].w * S + APART, -APART), [ox, oy] = face.at || [0, 0], side = face !== BACK ? face.side : /^flat/.test(part) ? 0 : part === "widel" ? -SIDE : SIDE, sin = Math.sin(side), cos = Math.cos(side);
   let x = -wide / 2;
   for (const c of text) {
     for (const l of MARKS[c].l) {
-      const p = l.map(([px, py]) => { const a = x + px * S, r = MID - HIGH / 2 + py * S; return M.add(Math.round((a * cos + r * sin) * GRID), Math.round((r * cos - a * sin - Y0) * GRID)); });
+      const p = l.map(([px, py]) => { const a = x + px * S, r = MID - HIGH / 2 + py * S; return M.add(Math.round((a * cos + r * sin - ox) * GRID), Math.round((r * cos - a * sin - oy - Y0) * GRID)); });
       p.forEach((v, i) => { lines.push([v, p[(i + 1) % p.length]]); cut.add(v); });
     }
     x += MARKS[c].w * S + APART;
