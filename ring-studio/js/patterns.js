@@ -2,8 +2,10 @@
 // 12 o'clock, v from the inner to the outer edge of the flat, 16.5 mm wide. All of them close at 12 o'clock.
 //
 // draw(g): g.c = canvas context (already in mm), g.u0..g.u1 = the piece to draw, g.v0..g.v1 = the band,
-// g.W its width, g.L once around, g.ink[0..3] the filaments (0 = the ring itself), g.z = size (1 = normal), g.s = length scale.
+// g.W its width, g.L once around, g.at(h) = where h o'clock is, g.has(h) = is there anything at h o'clock, g.ink[0..3] the filaments (0 = the ring itself), g.z = size (1 = normal), g.s = length scale.
 // Nothing is thinner than 0.8 mm, two lines of a 0.4 mm nozzle.
+
+import { beside } from "./layout.js";
 
 const TAU = Math.PI * 2;
 const BOARD = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
@@ -55,7 +57,7 @@ const noise = (seed, per) => {
 const fields = new Map();
 const STEP = 0.5;
 function field(g, name, make) {
-  const key = `${name}|${g.seed}|${g.s.toFixed(2)}|${g.W.toFixed(1)}`;
+  const key = `${name}|${g.seed}|${g.s.toFixed(2)}|${g.W.toFixed(1)}|${g.L.toFixed(1)}`;
   let f = fields.get(key);
   if (!f) {
     const w = Math.round(g.L / STEP), h = Math.ceil(g.W / STEP) + 4, d = new Float32Array(w * h), fn = make();
@@ -91,6 +93,19 @@ const fractal = (g, size, salt, oct = 2) => {
   return (u, v) => { let s = 0, a = 1; for (let i = 0; i < oct; i++) { s += a * ns[i]((u / g.L) * (per << i), (v / size) * (1 << i) + 3.7 * i + salt); a *= 0.5; } return s; };
 };
 
+// the 20 numbers of the board, each right behind its place: f(n, middle, start, end, is all of it there?)
+const numbers = (g, f) => {
+  const cut = (c) => Math.min(g.L, Math.max(0, g.at(c)));
+  for (let n = 0; n < 20; n++) {
+    const h = n * 0.6;
+    let a = cut(h - 0.3), b = cut(h + 0.3), u = g.at(h);
+    if (n === 0 && a > b) a -= g.L;
+    if (b - a < 1) continue;
+    if (n === 0 && !g.has(0)) continue;
+    const p = cut(3.3) - cut(2.7);
+    for (const o of [-g.L, 0, g.L]) if (b + o > g.u0 - 5 && a + o < g.u1 + 5) f(n, u + o, a + o, b + o, b - a > 0.8 * p);
+  }
+};
 const list = {
   liquid: ["Liquid", (g) => {
     const f = field(g, "liquid", () => { const a = fractal(g, 90 * g.s, 1), b = fractal(g, 60 * g.s, 2, 1); return (u, v) => { const w = b(u, v) * 26 * g.s; return a(u + w, v * 1.15 + w * 0.6); }; });
@@ -98,19 +113,19 @@ const list = {
     raster(g, f, (x) => seq[mod(Math.floor((x + 1.6) * 9), seq.length)]);
   }],
   segments: ["Segments", (g) => {
-    const p = g.L / 20, e = Math.min(5, g.W * 0.2);
-    for (let i = Math.floor(g.u0 / p) - 1; i * p < g.u1 + p; i++) {
-      const o = mod(i, 2);
-      if (o) fill(g, 1, (c) => c.rect((i - 0.5) * p, g.v0, p, g.W));
-      fill(g, o ? 3 : 2, (c) => c.rect((i - 0.5) * p, g.v1 - e, p, e));
-      fill(g, o ? 3 : 2, (c) => c.rect((i - 0.5) * p, g.v0, p, e));
-    }
+    const e = Math.min(5, g.W * 0.2);
+    numbers(g, (i, u, a, b) => {
+      const o = i % 2;
+      if (o) fill(g, 1, (c) => c.rect(a, g.v0, b - a, g.W));
+      fill(g, o ? 3 : 2, (c) => c.rect(a, g.v1 - e, b - a, e));
+      fill(g, o ? 3 : 2, (c) => c.rect(a, g.v0, b - a, e));
+    });
   }],
   numbers: ["Numbers", (g) => {
-    const p = g.L / 20, c = g.c, h = g.W * 0.62 * Math.min(1.35, Math.max(0.7, g.z * 1.1));
-    for (let i = Math.floor(g.u0 / p) - 1; i * p < g.u1 + p; i++) {
-      const n = mod(i, 20), u = i * p;
-      fill(g, n % 2 ? 2 : 3, (c) => { c.rect(u + p / 2 - 0.7, g.v0, 1.4, g.W); });
+    const c = g.c, h = g.W * 0.62 * Math.min(1.35, Math.max(0.7, g.z * 1.1));
+    numbers(g, (n, u, a, b, whole) => {
+      if (b < g.L || g.has(0)) fill(g, n % 2 ? 2 : 3, (c) => { c.rect(b - 0.7, g.v0, 1.4, g.W); });
+      if (!whole) return;
       c.save();
       c.translate(u, (g.v0 + g.v1) / 2);
       if (n > 5 && n < 15) c.rotate(Math.PI);
@@ -122,7 +137,7 @@ const list = {
       c.fillStyle = g.ink[1];
       c.fillText(String(BOARD[n]), 0, (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
       c.restore();
-    }
+    });
   }],
   braid: ["Braid", (g) => {
     const c = g.c, mid = (g.v0 + g.v1) / 2, A = g.W * 0.36;
@@ -166,8 +181,8 @@ const list = {
 
 // --- Calm designs, like the printing on a dartboard surround: a mostly plain ring, thin lines, small shapes
 // and a few words. Lines stop in front of words (g.gaps: [middle, half width, item]).
-// The arms stand at 1, 5 and 9 o'clock, so words sit at 12, 2, 4, 6, 8 and 10.
-const hour = (g, h) => (g.L * h) / 12;
+// Made for arms at 1, 5 and 9 o'clock, so words sit at 12, 2, 4, 6, 8 and 10; for other layouts js/seats.js moves them.
+const hour = (g, h) => (g.L * h) / 12;      // as a length; the place is g.at(h)
 const from = (g, u, m) => mod(u - m + g.L / 2, g.L) - g.L / 2; // signed distance around the ring
 const free = (g, u, pad) => g.gaps.every(([m, w]) => Math.abs(from(g, u, m)) > w + pad);
 // pieces of the ring between the words
@@ -219,7 +234,7 @@ const calm = {
       const turn = Math.abs(from(g, m, 0)) > g.L / 4 ? -1 : 1;
       for (const s of [-1, 1]) [1, 2, 3].forEach((ink, i) => bar(g, ink, m + o + s * (w + 7 + i * 5.2 * g.z), 3 * g.z, 6 * turn, mid(g) - 5.2, mid(g) + 5.2));
     });
-  }, [BLACK, RED, WHITE, "#7C7F84"], [["IT2", "Russo One", 0, 10, 2], ["GAME ON", "Russo One", 6, 10, 2]], true],
+  }, [BLACK, RED, WHITE, "#7C7F84"], [["IT2", "Russo One", 0, 10, 2], ["GAME ON", "Russo One", 6, 10, 2]]],
   sakura: ["Sakura", (g) => {
     // a branch grows up each side; blossoms sit on it, petals blow off its tip
     const half = g.L / 2, z = g.z, r0 = Math.max(4.2, 6.3 * z);
@@ -230,9 +245,10 @@ const calm = {
       const lo = Math.min(at(0)[0], at(1)[0]), hi = Math.max(at(0)[0], at(1)[0]);
       if (hi + 90 < g.u0 || lo - 90 > g.u1) return;
       limb(at, wide, 160);
+      for (const [m, w] of g.gaps) near(g, (q) => fill(g, 0, (c) => c.rect(m + q - w - 5, g.v0, 2 * w + 10, g.W))); // the branch stops in front of words
       const n = Math.round(len / (23 * z)), flowers = [];
       for (let i = 0; i < n; i++) {
-        const t = (i + 0.3 + 0.4 * rnd(g, salt + i, 2)) / n, [x, y] = at(t), up = y > mid(g) ? -1 : 1, k = rnd(g, salt + i, 3), r = r0 * (0.72 + 0.34 * rnd(g, salt + i, 4));
+        const t = (i + 0.3 + 0.4 * rnd(g, salt + i, 2)) / n, [x, y] = at(t), up = y > mid(g) ? -1 : 1, k = free(g, x, 16) ? rnd(g, salt + i, 3) : 0, r = r0 * (0.72 + 0.34 * rnd(g, salt + i, 4));
         if (k < 0.45) flowers.push([x, y + up * r * 0.35, r, i]);
         else {                       // a twig with a blossom or a bud
           const l = (9 + 4 * rnd(g, salt + i, 5)) * Math.max(0.8, z), h = up * (4 + 2.4 * rnd(g, salt + i, 6)), X = (q) => x - side * l * q, Y = (q) => y + h * Math.sin((q * Math.PI) / 2);
@@ -277,12 +293,12 @@ const calm = {
     });
   }, [BLACK, GOLD, WHITE, GRAPHITE], [["IT2", "Anton", 0, 11, 1], ["GAME ON", "Anton", 6, 9, 1]]],
   wings: ["Wings", (g) => {
-    for (const h of [2, 4, 8, 10]) near(g, (o) => {
-      const m = hour(g, h) + o, up = h === 2 || h === 8 ? 1 : -1;
+    for (const h of [2, 4, 8, 10]) if (g.has(beside(g.layout, h))) near(g, (o) => {
+      const m = g.at(beside(g.layout, h)) + o, up = h === 2 || h === 8 ? 1 : -1;
       let x = -34 * g.z;
       [15, 10, 6.5, 4, 2.4, 1.3].forEach((w, i) => { w *= g.z; bar(g, i === 3 ? 1 : 3, m + up * (x + w / 2), Math.max(0.9, w), 9); x += w + 4.2 * g.z; });
     });
-  }, [BLACK, RED, WHITE, GRAPHITE], [["IT2", "Righteous", 0, 11, 2], ["GAME ON", "Righteous", 6, 10.5, 2]], true],
+  }, [BLACK, RED, WHITE, GRAPHITE], [["IT2", "Righteous", 0, 11, 2], ["GAME ON", "Righteous", 6, 10.5, 2]]],
   shift: ["Shift", (g) => {
     const rows = 4, t = g.W / rows, lean = t * 0.55, q = g.L / Math.round(g.L / 1.5); // sides only on lines 1.5 mm apart: no gap is too small to print
     for (let r = 0; r < rows; r++) around(g, 9 * g.z, (i, u, p) => {
@@ -298,7 +314,7 @@ const calm = {
   }), [BLACK, "#FF5B1F", WHITE, GRAPHITE], [["IT2", "Righteous", 0, 9.5, 2]]],
 };
 const LOUD = ["#151515", "#FF5B1F", "#F3ECDD", "#2B6FE8"];
-const pack = (o, quiet) => Object.entries(o).map(([id, [name, draw, colors = LOUD, words = [], slant = false]]) => ({ id, name, draw, colors, words, slant, quiet }));
+const pack = (o, quiet) => Object.entries(o).map(([id, [name, draw, colors = LOUD, words = []]]) => ({ id, name, draw, colors, words, quiet }));
 export const PATTERNS = [...pack(calm, true), ...pack(list, false)];
 
 // Sets of four that go together: ring, then three inks.

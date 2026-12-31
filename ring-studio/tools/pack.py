@@ -1,5 +1,5 @@
-"""Packs the traced light and the scene for the page.  python pack.py BAKE_FOLDER 3|4   (arms; after bake.py room and led)
-model/scene-3.bin: numbers, scene-3.json: where they are. Light is stored as sqrt(value / 4) in 16 bit."""
+"""Packs the traced light and the scene for the page.  python pack.py BAKE_FOLDER LAYOUT   (3, 3-flipped, 3-bottom, 3-top, 4 and those of the other rings; after bake.py room and led)
+model/scene-LAYOUT.bin: numbers, scene-LAYOUT.json: where they are. Light is stored as sqrt(value / 4) in 16 bit."""
 import sys,json,numpy as np
 from pathlib import Path
 from PIL import Image
@@ -29,7 +29,7 @@ for k,d in(('room',R),('led',L)):
 J['surround']=dict(w=a.shape[1],h=a.shape[0],profile=np.column_stack([P,-t[:,1],t[:,0]]).round(4).tolist(),**o)  # r, z, normal r, normal z
 o={}
 for k,d in(('room',R),('led',L)):
-    a=d['l|ring'].reshape(-1,768,3).astype(float); print(k,'ring noise along the ring %.4f'%np.abs(np.diff(a[20].mean(1),2)).mean()); a=np.stack([gaussian_filter(a[...,c],(0.0,1.6),mode=('nearest','wrap')) for c in range(3)],-1); o[k]=put(enc(a,16),'<u2')
+    a=d['l|ring'].reshape(-1,768,3).astype(float); print(k,'ring noise along the ring %.4f'%np.abs(np.diff(a[20].mean(1),2)).mean()); a=np.stack([gaussian_filter(a[...,c],(0.0,1.6),mode=('nearest','nearest' if N.endswith(('-open','-wide','-below','-widebelow')) else 'wrap')) for c in range(3)],-1); o[k]=put(enc(a,16),'<u2')
 J['ring']=dict(w=768,h=a.shape[0],**o)
 def even(v,n,ls,s=3.0): # light on a part without grain: each point takes the mean of its surroundings (s mm) that face the same way, so edges stay edges
     t=cKDTree(v); d,q=t.query(v,k=min(64,len(v)),workers=-1); w=np.exp(-d*d/(2*s*s))*np.clip((n[:,None]*n[q]).sum(-1),0,1)**12

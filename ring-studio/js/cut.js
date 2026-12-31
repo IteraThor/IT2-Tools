@@ -9,7 +9,7 @@
 // 2. outlines are followed from crossing to crossing and simplified to straight pieces
 // 3. they are laid into the outline of the front, and everything is cut into triangles
 
-import { R0, FLAT, FLAT_V0, LEN, midOf } from "./ring.js";
+import { FLAT, midOf, toBed, fromBed } from "./ring.js";
 import { layersOf } from "./art.js";
 import { Mesh2 } from "./cdt.js";
 
@@ -20,7 +20,7 @@ const TRIES = [[0.015, 0], [0.004, 0], [0.015, 0.004], [0.004, 0.007], [0.004, -
 const THIN = 0.42;                   // mm: areas thinner than one line of a 0.4 mm nozzle stay empty in the print, so they join their neighbor, but never a letter if there is another one
 const ROUND = 0.14;                  // mm: needle tips are rounded by about this much, the slicer leaves them empty too
 const GRID = 1e4;                    // steps per mm
-const Y0 = 345, RIN = 345.45;
+const Y0 = 345;
 
 // how the slicer writes "all of this triangle": filament 2 = 8, 3 = 0C, 4 = 1C; filament 1 is the part's own
 const leaf = (c) => (c === 0 ? "" : c === 1 ? "8" : (c - 2).toString(16).toUpperCase() + "C");
@@ -46,7 +46,7 @@ function trace(art, k, tol, round) {
   // rows 0 and h + 1 repeat the first and last row 1 mm outside the front, so that outlines run straight across its edge
   const H = h + 2, row = (y) => Math.min(h - 1, Math.max(0, y - 1)) * w;
   const V = (y) => (y === 0 ? -1 : y === H - 1 ? FLAT + 1 : (y - 0.5) / PX), U = (x) => (x + 0.5 - w / 2) / PX;
-  const pts = [], links = [], node = new Map(), T = (u, v) => { const r = RIN + v, a = u / R0; return [-r * Math.sin(a), r * Math.cos(a) - Y0]; };
+  const pts = [], links = [], node = new Map(), mid = midOf(k), T = (u, v) => { const p = toBed(k, mid + u, v); p[1] -= Y0; return p; };
   const newNode = (x, y) => { const x0 = Math.floor(x), y0 = Math.floor(y); pts.push(T(U(x0) + (x - x0) / PX, V(y0) + (y - y0) * ((V(y0 + 1) || 0) - V(y0) || 0))); links.push([]); return pts.length - 1; };
   const cross = (x, y, down) => {
     const key = 2 * (y * w + x) + (down ? 1 : 0);
@@ -101,7 +101,7 @@ function trace(art, k, tol, round) {
     lines.push([...simple(o.slice(0, mid + 1), tol), ...simple(o.slice(mid), tol).slice(1)]);
   }
   const colorAt = (x, y) => {
-    const r = Math.hypot(x, y + Y0), u = Math.atan2(-x, y + Y0) * R0, i = Math.min(w - 1, Math.max(0, Math.floor(u * PX + w / 2))), j = Math.min(h - 1, Math.max(0, Math.floor((r - RIN) * PX)));
+    const { u, v } = fromBed(k, x, y + Y0), i = Math.min(w - 1, Math.max(0, Math.floor((u - mid) * PX + w / 2))), j = Math.min(h - 1, Math.max(0, Math.floor(v * PX)));
     return L[j * w + i];
   };
   return { lines, colorAt };

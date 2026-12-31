@@ -1,7 +1,7 @@
 // What is on the ring, and how it is drawn. The same drawing goes on the 3D ring (real colors) and into
 // the print file (four pure colors that are read back as filament numbers).
 
-import { LEN, PART_LEN, BAND, midOf, partAt, FLAT_V0, FLAT_V1 } from "./ring.js";
+import { LEN, BAND, midOf, lenOf, partAt, way, later, layoutOf, hourAt, clockAt, hasHour, isLow, FLAT_V0, FLAT_V1 } from "./ring.js";
 import { PATTERNS } from "./patterns.js";
 import { isOwn } from "./ownfonts.js";
 import { makeSpace, REACH } from "./space.js";
@@ -30,13 +30,11 @@ function textBox(text, font) {
 }
 export const forgetFonts = () => sizes.clear();
 
-export const SLANT = 0.22;
 // open = mm added between all letters, off = mm the word stands beside its place (see fit.js)
 const spread = (it) => (it.open ? ([...it.text].length - 1) * it.open : 0);
 // a word around 0, 0 with y down, in mm
 export function drawWord(c, it) {
   const t = textBox(it.text, it.font), k = it.size / t.cap, y = (t.a - t.d) / 2;
-  if (it.slant) c.transform(1, 0, -SLANT, 1, 0, 0);
   c.scale(k, k);
   c.font = fontCss(it.font, 100);
   let x = (t.l - t.r) / 2 - spread(it) / 2 / k, before = "";
@@ -47,7 +45,7 @@ export function drawWord(c, it) {
 export function lineOf(it) {
   const t = textBox(it.text, it.font), k = it.size / t.cap, lo = (-(t.a - t.d) / 2) * k, x0 = ((t.l - t.r) / 2) * k - spread(it) / 2;
   const x = (i) => { probe.font = fontCss(it.font, 100); const s = it.text.slice(0, i); return x0 + probe.measureText(s).width * k + Math.min([...s].length, [...it.text].length - 1) * (it.open || 0); };
-  return { x, lo, hi: lo + it.size, slant: it.slant ? SLANT : 0 };
+  return { x, lo, hi: lo + it.size };
 }
 // do the letters of this word touch, as in handwriting?
 export function joined(it) {
@@ -72,15 +70,15 @@ export function joined(it) {
 // width and height in mm; size = height of a capital letter
 export function boxOf(it) {
   const b = textBox(it.text, it.font), k = it.size / b.cap, h = Math.max(it.size * 0.5, (b.a + b.d) * k);
-  return { w: Math.max(4, (b.l + b.r) * k + spread(it) + (it.slant ? h * SLANT : 0)), h };
+  return { w: Math.max(4, (b.l + b.r) * k + spread(it)), h };
 }
 // every copy: place, turn; words on the lower half are turned so they stay upright
 export function copiesOf(it) {
-  const n = it.repeat || 1;
+  const n = it.repeat || 1, h = clockAt(((it.u % LEN) + LEN) % LEN);
   return Array.from({ length: n }, (_, i) => {
-    const u = (((it.u + (i * LEN) / n) % LEN) + LEN) % LEN, low = u > LEN * 0.25 + 0.01 && u < LEN * 0.75 - 0.01;
-    return { u: u + (low ? -1 : 1) * (it.off || 0), v: it.v, rot: (it.rot || 0) + (low ? Math.PI : 0), low };
-  });
+    const u = later(it.u, i, n), low = isLow(u);
+    return !i || !way.shape || hasHour(h + (i * 12) / n) ? { u: u + (low ? -1 : 1) * (it.off || 0), v: it.v, rot: (it.rot || 0) + (low ? Math.PI : 0), low } : null; // no copy in the opening
+  }).filter(Boolean);
 }
 
 // half the room a word takes along the ring
@@ -101,7 +99,7 @@ export function drawPattern(c, art, ink, u0, u1) {
   c.beginPath();
   c.rect(u0 - 5, v0, u1 - u0 + 10, v1 - v0);
   c.clip();
-  p.draw({ c, u0, u1, v0, v1, W: v1 - v0, L: LEN, ink, gaps: p.quiet ? gapsOf(art) : [], z: art.pattern.size, s: art.pattern.size * 0.62, seed: art.pattern.seed || 1 });
+  p.draw({ c, u0, u1, v0, v1, W: v1 - v0, L: LEN, at: hourAt, has: hasHour, ink, gaps: p.quiet ? gapsOf(art) : [], layout: layoutOf(art), z: art.pattern.size, s: art.pattern.size * 0.62, seed: art.pattern.seed || 1 });
   c.restore();
 }
 // Is the art kept away from the words? The person decides (art.clear); otherwise busy designs do and calm ones do
@@ -120,7 +118,7 @@ function clearWord(c, it, ink, u0, u1) {
       drawWord(m, it);
       m.restore();
       // a space between words belongs to the word, or bits of art would stay in it
-      const l = lineOf(it), at = (x, y) => [x + l.slant * y, -y];
+      const l = lineOf(it), at = (x, y) => [x, -y];
       for (const gap of it.text.matchAll(/(?<=\S)\s+(?=\S)/g)) {
         const x0 = l.x(gap.index), x1 = l.x(gap.index + gap[0].length);
         m.beginPath(); m.moveTo(...at(x0, l.lo)); m.lineTo(...at(x1, l.lo)); m.lineTo(...at(x1, l.hi)); m.lineTo(...at(x0, l.hi)); m.fill();
@@ -158,7 +156,7 @@ function drawBox(c, it, art, ink, u0, u1) {
 }
 // The parts an item touches.
 export function partsOf(it) {
-  const s = new Set(), add = (a, b) => { for (let u = a - 2; ; u = Math.min(b + 2, u + PART_LEN / 2)) { s.add(partAt(u)); if (u >= b + 2) break; } };
+  const s = new Set(), add = (a, b) => { for (let u = a - 2; ; u = Math.min(b + 2, u + 10)) { s.add(partAt(u)); if (u >= b + 2) break; } };
   const b = boxOf(it), R = Math.hypot(b.w, b.h) / 2; for (const q of copiesOf(it)) add(q.u - R, q.u + R);
   return s;
 }
@@ -166,7 +164,7 @@ export function partsOf(it) {
 // The flat front of one part, px pixels per mm: the art without the words in pure colors, and the letters of each
 // color by themselves. Values 0 to 255 say how much of a pixel is covered.
 export function layersOf(art, k, px) {
-  const w = Math.round((PART_LEN + 2 * PAD) * px), h = Math.floor((FLAT_V1 - FLAT_V0) * px), mid = midOf(k);
+  const w = Math.round((lenOf(k) + 2 * PAD) * px), h = Math.floor((FLAT_V1 - FLAT_V0) * px), mid = midOf(k);
   work ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const u0 = mid - w / 2 / px, u1 = mid + w / 2 / px, sheet = (draw) => {
     work.canvas.width = w; work.canvas.height = h;
@@ -186,7 +184,7 @@ const PURE = ["#000000", "#ff0000", "#00ff00", "#0000ff"];
 let work;
 // One part as filament numbers. px = pixels per mm; only for the estimate.
 export function labelsOf(art, k, px) {
-  const w = Math.round((PART_LEN + 2 * PAD) * px), h = Math.ceil(BAND * px), mid = midOf(k);
+  const w = Math.round((lenOf(k) + 2 * PAD) * px), h = Math.ceil(BAND * px), mid = midOf(k);
   work ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   work.canvas.width = w; work.canvas.height = h;
   work.setTransform(px, 0, 0, px, w / 2 - mid * px, 0);

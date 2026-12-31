@@ -15,7 +15,7 @@ export const forgetFits = () => known.clear();
 
 // it: a word; returns off = mm it moves clockwise when upright, open = mm added between letters, cut = mm of ink on the joint
 export function fitWord(it) {
-  const key = [it.text, it.font, it.size, !!it.slant, it.rot || 0].join("|");
+  const key = [it.text, it.font, it.size, it.rot || 0].join("|");
   if (!known.has(key)) {
     if (known.size > 300) known.clear();
     let best = null;

@@ -50,8 +50,8 @@ def simple(p):
 
 
 marks = {c: {"w": round(font.getlength(c) / PX, 3), "l": loops(c)} for c in "0123456789:."}
-# "<" = arrow to the left
-marks["<"] = {"w": 6.4, "l": [[[0, 3], [3, 0.6], [3, 2.4], [6.4, 2.4], [6.4, 3.6], [3, 3.6], [3, 5.4]]]}
+# ">" = triangle to the right, to the next part
+marks[">"] = {"w": 5.2, "l": [[[1, 0.6], [5.2, 3], [1, 5.4]]]}
 with open("js/marks.js", "w", encoding="utf8", newline="\n") as f:
     f.write("// Made by tools/marks.py from TeX Gyre Adventor Bold: digits 6 mm high, w = width, l = outlines (mm).\nexport const MARKS = {\n")
     for c, m in marks.items(): f.write(f"  {json.dumps(c)}: {json.dumps(m, separators=(',', ':'))},\n")

@@ -2,7 +2,7 @@
 // reflections are worked out live. Directions: x right, y up, z out of the wall, mm, ring axis at 0.
 
 import * as THREE from "../vendor/three.module.js";
-import { BAND, CURVE, FLAT, R0, LEN, PARTS, PART_LEN, ARMS, arms, midOf, partAt, fromV } from "./ring.js";
+import { BAND, CURVE, FLAT, R0, LEN, PARTS, arms, way, within, loadParts, parts, midOf, lenOf, partAt, partList, kindOf, placeOf, outOf, wayAt, wayFrom, fromAngle, fromV } from "./ring.js";
 
 export const TEX_PAD = 1;           // mm of picture beyond the front, on all sides
 const OUT = 55, OUT_ARM = 85;        // mm the parts and the arms move out in the exploded view
@@ -17,11 +17,12 @@ const COMMON = /* glsl */ `
   vec3 unpackLight(vec3 room, vec3 led) { return room * uRoom + led * LEDTINT * uLed; }
 `;
 
-export async function createView(canvas, parts, base) {
-  // one room for each number of arms, with its own light
+export async function createView(canvas, base) {
+  // one room for each layout of the arms, with its own light
   const load = (n) => Promise.all([
     fetch(new URL(`scene-${n}.json`, base)).then((r) => r.json()),
     fetch(new URL(`scene-${n}.bin`, base)).then((r) => r.arrayBuffer()),
+    loadParts(n),
   ]);
   const [first, boardTex] = await Promise.all([
     load(arms), new THREE.TextureLoader().loadAsync(new URL("board.webp", base).href),
@@ -82,26 +83,38 @@ export async function createView(canvas, parts, base) {
     return m;
   };
 
-  const paint = [];
-  const texSize = (px) => ({ w: Math.round((PART_LEN + 2 * TEX_PAD) * px), h: Math.round((BAND + 2 * TEX_PAD) * px) });
-  const px = Math.min(12, (Math.min(renderer.capabilities.maxTextureSize, small ? 1600 : 4096) - 2) / (PART_LEN + 2 * TEX_PAD));
-  for (let k = 0; k < PARTS; k++) {
-    const { w, h } = texSize(px), cv = document.createElement("canvas");
-    cv.width = w;
-    cv.height = h;
-    const t = new THREE.CanvasTexture(cv);
+  // The pictures on the parts, twice: while the layout changes the old ring keeps its own.
+  const sets = [[], []];
+  let paint = sets[0];
+  const widest = Math.min(renderer.capabilities.maxTextureSize, small ? 1600 : 4096) - 2;
+  // the picture of a part, as long as the part is on this ring
+  const fit = (k) => {
+    const mm = lenOf(k) + 2 * TEX_PAD, px = Math.min(12, widest / mm), w = Math.round(mm * px), h = Math.round((BAND + 2 * TEX_PAD) * px), { canvas: c, texture } = paint[k];
+    if (c.width === w && c.height === h) return;
+    c.width = w; c.height = h;
+    texture.dispose();
+  };
+  for (const set of sets) for (let k = 0; k < PARTS; k++) {
+    const cv = document.createElement("canvas"), t = new THREE.CanvasTexture(cv);
     t.colorSpace = THREE.SRGBColorSpace;
     t.flipY = false;
     t.anisotropy = aniso;
     t.generateMipmaps = true;
     t.minFilter = THREE.LinearMipmapLinearFilter;
-    paint.push({ canvas: cv, ctx: cv.getContext("2d"), texture: t });
+    set.push({ canvas: cv, ctx: cv.getContext("2d"), texture: t });
   }
+  partList().forEach(fit);
   const bodyColor = { value: new THREE.Color(0.1, 0.1, 0.1) }, armColor = { value: new THREE.Color(0.05, 0.051, 0.055) }, armGlow = { value: 0 };
 
-  // Everything that belongs to one number of arms.
-  const build = (n, [J, bin]) => {
-  const room = new THREE.Group(), pieces = [], { legs, turn } = ARMS[n];
+  const shapes = {};                 // the parts as three.js wants them, shared by all layouts
+  // Everything that belongs to one layout of the arms.
+  const build = (n, data) => within(n, () => buildRoom(data));
+  const buildRoom = ([J, bin]) => {
+  const room = new THREE.Group(), pieces = [], paints = [], lights = [], { legs, turn, shape: special } = way;
+  // where the arms are while the layout changes, by half hours of the clock: turned by (radians), moved out by, foot of
+  // the baseplate drawn in by (mm)
+  const move = Array.from({ length: 25 }, () => new THREE.Vector3());
+  room.visible = false;              // only frame() shows a room
   scene.add(room);
   // --- numbers from the file
   const TYPES = { u1: Uint8Array, u2: Uint16Array, u4: Uint32Array, i1: Int8Array, i2: Int16Array };
@@ -116,6 +129,7 @@ export async function createView(canvas, parts, base) {
     t.minFilter = t.magFilter = THREE.LinearFilter;
     if (wrap) t.wrapS = THREE.RepeatWrapping;
     t.needsUpdate = true;
+    lights.push(t);
     return t;
   };
 
@@ -213,21 +227,32 @@ export async function createView(canvas, parts, base) {
       g.setAttribute("aRoom", new THREE.BufferAttribute(arr(d.room), 3, true));
       g.setAttribute("aLed", new THREE.BufferAttribute(arr(d.led), 3, true));
       g.setAttribute("aArm", new THREE.BufferAttribute(arm, 1));
+      // the baseplate: every point goes with the arm next to it; what gets out of shape is behind the board
+      const foot = new Uint8Array(arm.length), hours = legs.map((k) => Math.round(((k + turn) / PARTS) * 24) || 24);
+      for (let i = 0; i < foot.length; i++) if (!arm[i]) {
+        const h = (Math.atan2(pos[3 * i], pos[3 * i + 1]) / Math.PI) * 12, off = (a) => Math.abs(((a - h + 60) % 24) - 12);
+        foot[i] = hours.reduce((a, b) => (off(b) < off(a) ? b : a));
+      }
+      g.setAttribute("aFoot", new THREE.BufferAttribute(foot, 1));
     }
     room.add(new THREE.Mesh(g, mat));
   };
   const perPoint = {
-    vertexHead: "uniform float uOpen; attribute float aArm; attribute vec3 aRoom, aLed; varying vec3 vRoom, vLed; varying vec3 vP;", vertex: `vRoom = aRoom * aRoom * 4.0; vLed = aLed * aLed * 4.0; vP = position;
-      if (aArm > 0.5) {  // half hours of the clock; an arm slides out in one piece, away from its part of the ring
-        float a = aArm / 24.0 * 6.2831853;
-        transformed.xy += vec2(sin(a), cos(a)) * ${OUT_ARM.toFixed(1)} * uOpen;
+    uniforms: { uMove: { value: move } },
+    vertexHead: "uniform float uOpen; uniform vec3 uMove[25]; attribute float aArm, aFoot; attribute vec3 aRoom, aLed; varying vec3 vRoom, vLed; varying vec3 vP;", vertex: `vRoom = aRoom * aRoom * 4.0; vLed = aLed * aLed * 4.0; vP = position;
+      {                  // half hours of the clock; an arm slides out in one piece, away from its part of the ring
+        bool isArm = aArm > 0.5; float hour = isArm ? aArm : aFoot, held = isArm ? 1.0 : smoothstep(120.0, 300.0, length(position.xy));
+        vec3 mv = uMove[int(hour + 0.5)]; float by = mv.x * held, a = hour / 24.0 * 6.2831853 + mv.x, c = cos(by), s = sin(by);
+        mat2 turned = mat2(c, -s, s, c);
+        transformed.xy = turned * transformed.xy + vec2(sin(a), cos(a)) * (isArm ? ${OUT_ARM.toFixed(1)} * uOpen + mv.y : -mv.z * held);
+        vNormal = normalize(normalMatrix * vec3(turned * objectNormal.xy, objectNormal.z));
       }`,
     head: "varying vec3 vRoom, vLed, vP;", light: "baked = unpackLight(vRoom, vLed);",
   };
   const pla = new THREE.Color(0.05, 0.051, 0.055);
   // the arms with their foot caps can take another color; the plate they stand on and the camera stay dark
   const armed = (which) => ({
-    ...perPoint, uniforms: { uArm: armColor, uGlow: armGlow }, vertexHead: `${perPoint.vertexHead} varying float vArm;`, vertex: `${perPoint.vertex} vArm = ${which};`,
+    ...perPoint, uniforms: { ...perPoint.uniforms, uArm: armColor, uGlow: armGlow }, vertexHead: `${perPoint.vertexHead} varying float vArm;`, vertex: `${perPoint.vertex} vArm = ${which};`,
     head: `${perPoint.head} varying float vArm; uniform vec3 uArm; uniform float uGlow;`, color: "diffuseColor.rgb = mix(diffuseColor.rgb, uArm + (1.0 - uArm) * 0.07 * uGlow, vArm);",
     normal: "roughnessFactor = mix(roughnessFactor, 0.48, vArm);",
   });
@@ -246,8 +271,19 @@ export async function createView(canvas, parts, base) {
 
   // --- LED strip on the inside of the ring
   {
-    const g = new THREE.CylinderGeometry(351.6, 351.6, 12, 360, 1, true);
-    g.rotateX(Math.PI / 2);
+    let g;
+    if (!special) { g = new THREE.CylinderGeometry(351.6, 351.6, 12, 360, 1, true); g.rotateX(Math.PI / 2); }
+    else {                           // along the way of the ring; an open one has it from end to end
+      const a = way.tip ? 13 : 0, n = 480, pos = [], idx = [];
+      for (let i = 0; i <= n; i++) {
+        const p = wayAt(a + ((LEN - 2 * a) * i) / n), d = 351.6 - R0;
+        for (const z of [-6, 6]) pos.push(p.x + d * p.nx, p.y + d * p.ny, z);
+        if (i < n) { const q = 2 * i; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); }
+      }
+      g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+    }
     const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
       uniforms: U, side: THREE.BackSide,
       vertexShader: "varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
@@ -260,13 +296,43 @@ export async function createView(canvas, parts, base) {
   // --- ring: 12 real parts; everything about the front (place, normal, paint, layers, seams) is worked
   //     out per pixel from where it is on the ring, so curves stay round and paint stays sharp
   const ringLight = { tRoom: { value: lightTex(J.ring, "room", true) }, tLed: { value: lightTex(J.ring, "led", true) } };
+  // On the other rings the way is not a circle: this finds the place along it, how far out, and which way is outwards.
+  // The round end of an open ring turns the outer side of the front once around.
+  const f = (x) => x.toFixed(6), tip = way.tip ? (way.tip * Math.PI) / 180 : 0, START = way.tip ? 366.1 - R0 : 0;
+  const along = !special ? "" : /* glsl */ `
+        uniform vec4 uTurn; uniform vec2 uAt; uniform float uMid;
+        const float LEN = ${f(LEN)};
+        void find(vec2 bed, out float uu, out float rr, out vec2 rad, out float th, out float cap, out float lead) {
+          vec2 q = bed + uAt, p = ${way.base ? "-" : ""}vec2(-q.x * uTurn.x + q.y * uTurn.y, q.x * uTurn.y + q.y * uTurn.x), n; // from the start of the strip
+          float a = atan(p.x, p.y), u, d; if (a < 0.0) a += 6.283185307;
+          u = LEN * 0.5 + (a - 3.141592654) * R0; d = length(p) - R0; n = normalize(p); cap = 0.0; lead = 0.0;
+          ${special === "flat" ? `if (p.y > 0.0) {
+            float s = p.x < 0.0 ? -1.0 : 1.0, X = abs(p.x), t = -1.0, w = atan(X - ${f(way.cx)}, p.y - ${f(way.y - way.q)});
+            if (X <= ${f(way.cx)}) { t = X; d = p.y - ${f(way.y)}; n = vec2(0.0, 1.0); }
+            else if (w < ${f(way.a)}) { t = ${f(way.cx)} + w * ${f(way.q)}; d = length(vec2(X - ${f(way.cx)}, p.y - ${f(way.y - way.q)})) - ${f(way.q)}; n = vec2(s * sin(w), cos(w)); }
+            if (t >= 0.0) u = s > 0.0 ? t : LEN - t;
+          }
+          th = u / LEN + 0.5 / 768.0;` : `float e = u < LEN * 0.5 ? 1.0 : -1.0;
+          if (u < ${f(START)} || u > LEN - ${f(START)}) {
+            vec2 c = R0 * vec2(e * ${f(Math.sin(tip))}, ${f(Math.cos(tip))}), o = p - c;
+            float before = d; d = length(o); lead = 0.5 - 0.5 * dot(o / max(d, 1e-4), normalize(c)); n = o / max(d, 1e-4); cap = 1.0;
+          }
+          th = clamp((u - ${f(START)}) / (LEN - ${f(2 * START)}), 0.0, 1.0) * ${f(767 / 768)} + 0.5 / 768.0;`}
+          uu = mod(u - uMid + 0.5 * LEN, LEN) - 0.5 * LEN; rr = R0 + d;
+          ${way.base ? "n = -n;" : ""}
+          rad = vec2(-(n.x * uTurn.x - n.y * uTurn.y), n.x * uTurn.y + n.y * uTurn.x);
+        }`;
   const ringMat = (k) => {
+    paints[k] = { value: paint[k].texture };
+    const s0 = placeOf(k), [ox, oy] = parts[kindOf(k)].at || [0, 0], half = lenOf(k) / 2, own = !special ? {} : {
+      uTurn: { value: new THREE.Vector4(Math.cos(s0), Math.sin(s0), 0, 0) }, uAt: { value: new THREE.Vector2(ox, oy) }, uMid: { value: midOf(k) },
+    };
     return lit({ color: 0xffffff, roughness: 0.5 }, {
-      uniforms: { ...ringLight, tPaint: { value: paint[k].texture }, uBody: bodyColor, uClock: { value: (k + turn) / PARTS } },
+      uniforms: { ...ringLight, tPaint: paints[k], uBody: bodyColor, uClock: { value: (k + turn) / PARTS }, uHalf: { value: half }, uSeam: { value: new THREE.Vector2(way.tip && way.parts[k].a === 0 ? 0 : 1, way.tip && way.parts[k].b === LEN ? 0 : 1) }, ...own },
       vertexHead: "varying vec3 vP;", vertex: "vP = position;",
       head: /* glsl */ `
-        varying vec3 vP; uniform mat3 normalMatrix; uniform sampler2D tRoom, tLed, tPaint; uniform vec3 uBody; uniform float uClock;
-        const float R0 = ${R0.toFixed(4)}, BAND = ${BAND.toFixed(5)}, CV = ${CURVE.toFixed(5)}, FLAT = ${FLAT.toFixed(4)}, HALF = ${(PART_LEN / 2).toFixed(5)}, PAD = ${TEX_PAD.toFixed(2)};
+        varying vec3 vP; uniform mat3 normalMatrix; uniform sampler2D tRoom, tLed, tPaint; uniform vec3 uBody; uniform float uClock, uHalf; uniform vec2 uSeam;
+        const float R0 = ${R0.toFixed(4)}, BAND = ${BAND.toFixed(5)}, CV = ${CURVE.toFixed(5)}, FLAT = ${FLAT.toFixed(4)}, PAD = ${TEX_PAD.toFixed(2)};
         float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
         float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float grain(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
@@ -276,27 +342,29 @@ export async function createView(canvas, parts, base) {
           if (z < 0.03) { v = CV + r - 345.45; nrz = vec2(0.0, 1.0); }
           else if (r < R0) { float a = atan(9.9 - z, 355.35 - r); v = 14.0 * a; nrz = vec2(-cos(a), sin(a)); }
           else { float a = atan(9.9 - z, r - 352.1); v = BAND - 14.0 * a; nrz = vec2(cos(a), sin(a)); }
-        }`,
+        }${along}`,
       color: /* glsl */ `
-        float rr = length(vP.xy), dl = atan(-vP.x, vP.y), uu = dl * R0, vv; bool front; vec2 nrz;
+        float vv; bool front; vec2 nrz;
+        ${special ? "float rr, uu, th, cap, lead; vec2 rad; find(vP.xy, uu, rr, rad, th, cap, lead);" : "float rr = length(vP.xy), dl = atan(-vP.x, vP.y), uu = dl * R0; vec2 rad = vP.xy / rr;"}
         place(rr, vP.z, vv, front, nrz);
-        vec2 rad = vP.xy / rr;
         vec3 face = normalize(cross(dFdx(vP), dFdy(vP)));
-        vec2 puv = vec2((uu + HALF + PAD) / (2.0 * (HALF + PAD)), (vv + PAD) / (BAND + 2.0 * PAD));
-        vec3 paintC = texture2D(tPaint, puv).rgb;
         vec3 bodyC = uBody;
+        ${special ? `float vp = cap > 0.5 ? CV + length(vec2(-vP.x - uAt.x, vP.y + uAt.y)) - 345.45 : vv;` : "float vp = vv;"} // on a round end the art runs on straight
+        vec2 puv = vec2((uu + uHalf + PAD) / (2.0 * (uHalf + PAD)), (vp + PAD) / (BAND + 2.0 * PAD));
+        vec3 paintC = texture2D(tPaint, puv).rgb;
+        ${special ? "if (cap > 0.5 && vP.z > 0.03) paintC = bodyC;" : ""}
         diffuseColor.rgb = front ? paintC : bodyC;
         // seam between two parts
         // (the joints are cut a trace off the radius, measured with tools/seam.py)
         float off = !front ? 0.0 : vv < CV ? mix(0.26, 0.22, vv / CV) : vv < CV + FLAT ? mix(0.22, 0.04, (vv - CV) / FLAT) : mix(0.04, 0.0, (vv - CV - FLAT) / CV);
-        float gap = HALF - abs(uu - off), fw = fwidth(uu) + 1e-4;
+        float gap = uHalf - abs(uu - off) + (uu < 0.0 ? 1.0 - uSeam.x : 1.0 - uSeam.y) * 99.0, fw = fwidth(uu) + 1e-4;
         bool side = front || rr > 366.0;
         float seam = side ? clamp((0.16 + fw * 0.5 - gap) / fw, 0.0, 1.0) * min(1.0, 0.32 / fw) : 0.0;
         diffuseColor.rgb *= 1.0 - 0.8 * seam * (1.0 - uOpen);`,
       normal: /* glsl */ `
         vec3 nP;
         if (front) nP = vec3(rad * nrz.x, -nrz.y);
-        else if (abs(face.z) < 0.02 && abs(dot(face.xy, rad)) > 0.99) nP = vec3(rad * sign(dot(normalize(vP - vec3(rad * 356.0, vP.z)).xy, rad)), 0.0);
+        else if (abs(face.z) < 0.02 && abs(dot(face.xy, rad)) > 0.99) nP = vec3(rad * sign(rr - 356.0), 0.0);
         else nP = face * (gl_FrontFacing ? 1.0 : 1.0);
         float lay = vP.z / 0.2, lf = fwidth(lay), lk = smoothstep(0.55, 0.12, lf);
         if (side && vP.z > 0.1) {         // printed layers show on the curves and the wall
@@ -312,17 +380,21 @@ export async function createView(canvas, parts, base) {
         normal = normalize(normalMatrix * nP);
         if (dot(normal, normalize(vViewPosition)) < 0.0 && !front) normal = -normal;`,
       light: /* glsl */ `
-        float th = dl / 6.2831853 + uClock + 0.5 / 768.0, row;
+        ${special ? "" : "float th = dl / 6.2831853 + uClock + 0.5 / 768.0;"} float row;
         if (front) row = vv < CV ? 3.0 + 12.0 * vv / CV : vv < CV + FLAT ? 15.0 + 12.0 * (vv - CV) / FLAT : 27.0 + 12.0 * (vv - CV - FLAT) / CV;
         else row = rr > 360.0 ? 39.0 + 8.0 * (vP.z - 9.9) / 17.55 : 3.0 - 3.0 * (vP.z - 9.9) / 1.35;
         vec2 lq = vec2(th, (clamp(row, 0.0, 47.0) + 0.5) / 48.0);
         if (front || rr > 366.0 || (rr < 341.5 && vP.z < 11.3)) {
           // the edge between flat and curve must stay an edge: do not mix across it
           baked = ringLight(texture2D(tRoom, lq).rgb, texture2D(tLed, lq).rgb);
+          ${special && way.tip ? `if (cap > 0.5 && front) { // around the round end from the light of the outer to that of the inner side
+            vec2 li = vec2(th, (clamp(42.0 - row, 0.0, 47.0) + 0.5) / 48.0);
+            baked = mix(baked, ringLight(texture2D(tRoom, li).rgb, texture2D(tLed, li).rgb), smoothstep(0.0, 1.0, lead));
+          }` : ""}
         } else if (rr < 353.5) baked = vec3(0.18) * uArt + LEDTINT * uLed * 1.6;
         else baked = vec3(0.12) * uArt + LEDTINT * uLed * 0.08;
         // the ends of two parts stand 0.06 mm apart: no light gets in there
-        if (!front && abs(abs(uu) - HALF) < 0.6 && abs(dot(face.xy, rad)) < 0.3 && abs(face.z) < 0.3) baked *= mix(0.05, 1.0, uOpen);`,
+        if (!front && (uu < 0.0 ? uSeam.x : uSeam.y) > 0.5 && abs(abs(uu) - uHalf) < 0.6 && abs(dot(face.xy, rad)) < 0.3 && abs(face.z) < 0.3) baked *= mix(0.05, 1.0, uOpen);`,
     });
   };
   {
@@ -333,13 +405,12 @@ export async function createView(canvas, parts, base) {
       g.computeVertexNormals();
       return g;
     };
-    const leg = geo(parts.leg), plain = geo(parts.plain);
-    for (let k = 0; k < PARTS; k++) {
-      const m = new THREE.Mesh(legs.includes(k) ? leg : plain, ringMat(k)), a = ((k + turn) / PARTS) * 2 * Math.PI;
+    for (const k of partList()) {
+      const { at: [ox, oy] = [0, 0] } = parts[kindOf(k)], m = new THREE.Mesh((shapes[kindOf(k)] ||= geo(parts[kindOf(k)])), ringMat(k)), a = placeOf(k), [x, y] = outOf(k), c = Math.cos(a), s = Math.sin(a);
       // from lying face down on the bed to facing the player, then clockwise to its place
       m.matrixAutoUpdate = false;
-      m.matrix.makeRotationZ(-a).multiply(new THREE.Matrix4().makeRotationY(Math.PI)).setPosition(0, 0, FRONT_Z);
-      pieces.push({ m, x: Math.sin(a), y: Math.cos(a) });
+      m.matrix.makeRotationZ(-a).multiply(new THREE.Matrix4().makeRotationY(Math.PI)).setPosition(-ox * c + oy * s, ox * s + oy * c, FRONT_Z);
+      pieces.push({ k, m, x, y, away: 0, x0: -ox * c + oy * s, y0: ox * s + oy * c });
       room.add(m);
     }
   }
@@ -347,37 +418,118 @@ export async function createView(canvas, parts, base) {
   // the arms once more, one by one, to find out whether the pointer is on them; made when first needed
   let solid = null;
   const armShapes = () => (solid ||= legs.map((k) => {
-    const pos = [], a = midOf(k) / LEN, half = Math.round(a * 24);
+    const pos = [], a = (k + turn) / PARTS, half = Math.round(a * 24) || 24; // 12 o'clock is 24, 0 means no arm
     for (const d of [J.mesh.pla, J.mesh.black]) { const { pos: p, idx: i, arm: w } = shape(d); for (let t = 0; t < i.length; t += 3) if (w[i[t]] === half) for (let q = 0; q < 3; q++) pos.push(p[3 * i[t + q]], p[3 * i[t + q] + 1], p[3 * i[t + q] + 2]); }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
     return { m: new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), x: Math.sin(a * 2 * Math.PI), y: Math.cos(a * 2 * Math.PI) };
   }));
-  return { room, pieces, armShapes };
+  return { name: arms, room, pieces, armShapes, paints, lights, move, hours: legs.map((k) => Math.round(((k + turn) / PARTS) * 24) || 24) };
   };
-  const rooms = { [arms]: build(arms, first) };
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const rooms = { [arms]: build(arms, first) }, coming = {}, getting = {};
   let now = rooms[arms];
+  now.room.visible = true;
+
+  // --- from one layout to the next. Both rooms are drawn: the arms turn to their new places in both at the same time,
+  // parts of the old ring that do not fit the new one slide out, then the new ones slide in, and in between the old
+  // picture fades into the new one, with its light and its art.
+  const TIME = 1.05, AWAY = 95, ARM_AWAY = 190, FOOT_IN = 110, LIFT = 20;
+  let trip = null;                   // { from, to, t, hold, arms: [[from, to] half hours], quick, done }
+  const ease = (x) => { x = Math.min(1, Math.max(0, x)); return x < 0.5 ? 4 * x * x * x : 1 - (2 - 2 * x) ** 3 / 2; };
+  const shortest = (a, b) => ((b - a + 36) % 24) - 12;
+  // which arm goes where: every order is tried, the shortest way wins; with 3 and 4 arms one stays over
+  const pairs = (a, b) => {
+    const swap = a.length > b.length, [few, many] = swap ? [b, a] : [a, b];
+    let best = null;
+    const go = (i, used, sum) => {
+      if (best && sum >= best.sum - 1e-6) return;
+      if (i === few.length) { best = { sum, used: [...used] }; return; }
+      many.forEach((h, j) => { if (!used.includes(j)) go(i + 1, [...used, j], sum + shortest(few[i], h) ** 2); });
+    };
+    go(0, [], 0);
+    return best.used.map((j, i) => (swap ? [many[j], few[i]] : [few[i], many[j]]));
+  };
+  // parts of ring a that ring b does not cover
+  const misfits = (a, b) => {
+    const spots = within(a.name, () => a.pieces.map(({ k }) => Array.from({ length: 9 }, (_, i) => wayAt(midOf(k) + (lenOf(k) * (i - 4)) / 9))));
+    return within(b.name, () => a.pieces.filter((_, i) => spots[i].filter((p) => Math.abs(wayFrom(p.x, p.y, true).d) < 1.5).length < 7));
+  };
+  const old = { value: null }, sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { tOld: old, uMix: { value: 0 } }, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+    vertexShader: "varying vec2 vQ; void main() { vQ = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+    fragmentShader: "varying vec2 vQ; uniform sampler2D tOld; uniform float uMix; void main() { gl_FragColor = vec4(texture2D(tOld, vQ).rgb, uMix); }",
+  })), over = new THREE.Scene(), flatCam = new THREE.Camera(), size = new THREE.Vector2();
+  sheet.frustumCulled = false;
+  over.add(sheet);
+  const still = (r) => { for (const v of r.move) v.set(0, 0, 0); for (const p of r.pieces) p.away = 0; };
+  const pose = () => {
+    const { from, to, t, arms: ways, out, into } = trip;
+    if (calm.matches) return;         // people who want less motion only get the fade
+    const e = ease(t), gone = ease(t / 0.62) , there = 1 - ease((t - 0.38) / 0.62), rad = Math.PI / 12, lift = LIFT * Math.sin(Math.PI * e);
+    for (const v of from.move) v.set(0, ARM_AWAY * gone, FOOT_IN * gone);
+    for (const v of to.move) v.set(0, ARM_AWAY * there, FOOT_IN * there);
+    for (const [a, b] of ways) {
+      const d = shortest(a, b) * rad, up = d ? lift : 0;
+      from.move[a].set(d * e, up, 0);
+      to.move[b].set(d * (e - 1), up, 0);
+    }
+    for (const p of out) p.away = AWAY * gone;
+    for (const p of into) p.away = AWAY * there;
+  };
+  const arrive = () => {
+    if (!trip) return;
+    const { from, to, done } = trip;
+    trip = null;
+    still(from); still(to);
+    from.room.visible = false; to.room.visible = true;
+    for (const p of sets.find((s) => s !== paint)) p.texture.dispose(); // its canvas stays, only the copy on the graphics card goes
+    old.value?.dispose(); old.value = null;
+    done();
+  };
+  const place = (r) => { for (const p of r.pieces) p.m.matrix.setPosition(p.x0 + p.x * (OUT * cam.open + p.away), p.y0 + p.y * (OUT * cam.open + p.away), FRONT_Z); };
+  const draw = () => {
+    place(now);
+    if (!trip) return renderer.render(scene, camera);
+    const { from, to, t } = trip, x = Math.min(1, Math.max(0, (t - 0.3) / 0.4)), mix = 1 - x * x * (3 - 2 * x);
+    place(from);
+    if (mix > 0) {                   // the old room first; what is on the canvas is kept as a picture
+      from.room.visible = true; to.room.visible = false;
+      renderer.render(scene, camera);
+      if (mix === 1 && !trip.hold) return;
+      renderer.getDrawingBufferSize(size);
+      if (old.value?.image.width !== size.x || old.value?.image.height !== size.y) { old.value?.dispose(); old.value = new THREE.FramebufferTexture(size.x, size.y); }
+      renderer.copyFramebufferToTexture(old.value);
+    }
+    from.room.visible = false; to.room.visible = true;
+    renderer.render(scene, camera);
+    if (mix > 0) {
+      sheet.material.uniforms.uMix.value = mix;
+      renderer.autoClear = false;
+      renderer.render(over, flatCam);
+      renderer.autoClear = true;
+    }
+  };
 
   // --- place on the ring <-> place on the screen
   const point = (u, v, lift = 0) => {
-    const a = (u / LEN) * 2 * Math.PI, p = fromV(Math.min(BAND, Math.max(0, v))), r = p.r + p.nr * lift;
-    const o = cam.open * OUT, b = (midOf(partAt(u)) / LEN) * 2 * Math.PI;
-    return new THREE.Vector3(r * Math.sin(a) + o * Math.sin(b), r * Math.cos(a) + o * Math.cos(b), FRONT_Z - p.z - p.nz * lift);
+    const w = wayAt(u), p = fromV(Math.min(BAND, Math.max(0, v))), d = p.r - R0 + p.nr * lift, o = cam.open * OUT, [x, y] = o ? outOf(partAt(u)) : [0, 0];
+    return new THREE.Vector3(w.x + d * w.nx + o * x, w.y + d * w.ny + o * y, FRONT_Z - p.z - p.nz * lift);
   };
   const normalAt = (u, v) => {
-    const a = (u / LEN) * 2 * Math.PI, p = fromV(Math.min(BAND, Math.max(0, v)));
-    return new THREE.Vector3(p.nr * Math.sin(a), p.nr * Math.cos(a), -p.nz);
+    const w = wayAt(u), p = fromV(Math.min(BAND, Math.max(0, v)));
+    return new THREE.Vector3(p.nr * w.nx, p.nr * w.ny, -p.nz);
   };
   const ray = new THREE.Raycaster(), tmp = new THREE.Vector2();
-  // march to the round front; null when the pointer is not on it
+  // march to the front; null when the pointer is not on it
   const pick = (x, y, slack = 0) => {
     const b = canvas.getBoundingClientRect();
     ray.setFromCamera(tmp.set(((x - b.left) / b.width) * 2 - 1, 1 - ((y - b.top) / b.height) * 2), camera);
     const o = ray.ray.origin, d = ray.ray.direction;
     if (d.z > -1e-4) return null;
     if (cam.open > 0.01) { // parts stand apart: look at each one as if it were in its place
-      for (let k = 0; k < PARTS; k++) {
-        const b = (midOf(k) / LEN) * 2 * Math.PI, q = march(o.x - cam.open * OUT * Math.sin(b), o.y - cam.open * OUT * Math.cos(b), o.z, d, slack);
+      for (const k of partList()) {
+        const [x, y] = outOf(k), q = march(o.x - cam.open * OUT * x, o.y - cam.open * OUT * y, o.z, d, slack);
         if (q && partAt(q.u) === k) return q;
       }
       return null;
@@ -388,11 +540,12 @@ export async function createView(canvas, parts, base) {
     let best = null;
     const t0 = (FRONT_Z + 1 - oz) / d.z, t1 = (FRONT_Z - 12 - oz) / d.z;
     for (let i = 0; i <= 90; i++) {
-      const t = t0 + ((t1 - t0) * i) / 90, X = ox + d.x * t, Y = oy + d.y * t, Z = FRONT_Z - (oz + d.z * t), r = Math.hypot(X, Y);
+      const t = t0 + ((t1 - t0) * i) / 90, X = ox + d.x * t, Y = oy + d.y * t, Z = FRONT_Z - (oz + d.z * t), w = wayFrom(X, Y, true), r = R0 + w.d;
       const inside = r > 341.35 - slack && r < 366.1 + slack && Z > -0.05 && (Z > 9.9 || (r >= 345.45 && r <= 362) || Math.hypot(r < R0 ? 355.35 - r : r - 352.1, 9.9 - Z) < 14.05 + slack);
       if (!inside) continue;
-      const v = Z < 0.2 && r > 345.45 && r < 362 ? CURVE + r - 345.45 : r < R0 ? 14 * Math.atan2(Math.max(0, 9.9 - Z), 355.35 - r) : BAND - 14 * Math.atan2(Math.max(0, 9.9 - Z), r - 352.1);
-      best = { u: ((Math.atan2(X, Y) / (2 * Math.PI)) * LEN + LEN) % LEN, v: Math.min(BAND, Math.max(0, v)) };
+      const straight = way.tip ? R0 + wayFrom(X, Y).d : r; // at a round end the strip runs on straight
+      const v = straight !== r ? CURVE + straight - 345.45 : Z < 0.2 && r > 345.45 && r < 362 ? CURVE + r - 345.45 : r < R0 ? 14 * Math.atan2(Math.max(0, 9.9 - Z), 355.35 - r) : BAND - 14 * Math.atan2(Math.max(0, 9.9 - Z), r - 352.1);
+      best = { u: w.u, v: Math.min(BAND, Math.max(0, v)) };
       break;
     }
     return best;
@@ -425,7 +578,7 @@ export async function createView(canvas, parts, base) {
     const wide = 1 + 0.17 * cam.open, fit = Math.max((415 * wide) / (hv * usable), ((aspect < 1 ? 470 : 425) * wide) / (hv * aspect)) * 1.03;
     farthest = fit;
     const n = 1 - (1 - cam.near) ** 1.0, e = n * n * (3 - 2 * n), dist = Math.exp(Math.log(fit) * (1 - e) + Math.log(250) * e);
-    const a = cam.at, R = R0 + cam.open * OUT, focus = new THREE.Vector3(R * Math.sin(a), R * Math.cos(a), FRONT_Z - 2), mid = new THREE.Vector3(0, 0, 110);
+    const a = cam.at, R = R0 + cam.open * OUT, on = () => { const p = way.shape === "flat" ? wayAt(fromAngle(a)) : { x: R0 * Math.sin(a), y: R0 * Math.cos(a) }; return new THREE.Vector3(p.x + (R - R0) * Math.sin(a), p.y + (R - R0) * Math.cos(a), FRONT_Z - 2); }, focus = trip ? within(trip.from.name, on).lerp(on(), ease(trip.t)) : on(), mid = new THREE.Vector3(0, 0, 110);
     full.copy(mid).lerp(focus, 1 - (1 - e) ** 2.8);
     const y = cam.yaw, p = cam.pitch;
     close.set(Math.sin(y) * Math.cos(p), Math.sin(p), Math.cos(y) * Math.cos(p));
@@ -447,7 +600,6 @@ export async function createView(canvas, parts, base) {
     dirty = true;
     if (!raf) raf = requestAnimationFrame(frame);
   };
-  const calm = matchMedia("(prefers-reduced-motion: reduce)");
   const frame = (t) => {
     raf = 0;
     const dt = Math.min(0.05, (t - last) / 1000 || 0.016), k = calm.matches ? 1 : 1 - Math.exp(-dt * 11);
@@ -461,7 +613,12 @@ export async function createView(canvas, parts, base) {
     for (const [key, eps] of [["at", 1e-4], ["near", 1e-4], ["yaw", 1e-4], ["pitch", 1e-4], ["roll", 1e-4]]) step(cam, goal, key, eps);
     step(cam, goal, "open", 1e-3, k * 0.6);
     U.uOpen.value = cam.open;
-    for (const p of now.pieces) p.m.matrix.setPosition(p.x * OUT * cam.open, p.y * OUT * cam.open, FRONT_Z);
+    if (trip) {
+      moving = true;
+      if (trip.hold) trip.hold--;    // the first pictures take longer: the clock starts after them
+      else if ((trip.t += (dt / (calm.matches ? 0.3 : TIME)) * (trip.quick ? 3 : 1)) >= 1) arrive();
+      if (trip) pose();
+    }
     step(cam.room, goal.room, "top", 0.3);
     step(cam.room, goal.room, "bottom", 0.3);
     step(lamp, lampGoal, "room", 1e-3, k * 0.45);
@@ -471,7 +628,7 @@ export async function createView(canvas, parts, base) {
     U.uLed.value = lamp.led;
     U.uArt.value = lamp.art;
     placeCamera();
-    renderer.render(scene, camera);
+    draw();
     for (const f of listeners) f();
     dirty = moving;
     if (moving) raf = requestAnimationFrame(frame);
@@ -485,8 +642,18 @@ export async function createView(canvas, parts, base) {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
+  const fetched = (n) => (coming[n] ||= load(n).catch((e) => { delete coming[n]; throw e; }));
+  // builds a room and hands everything to the graphics card, so that the first picture of it does not stutter
+  const make = async (n) => {
+    const r = build(n, await fetched(n));
+    delete coming[n];
+    for (const t of r.lights) renderer.initTexture(t);
+    await renderer.compileAsync(r.room, camera, scene);
+    return (rooms[n] = r);
+  };
   return {
-    paint, px, goal, cam, wake, pick, onArm, project,
+    get paint() { return paint; },
+    goal, cam, wake, pick, onArm, project,
     onFrame: (f) => listeners.push(f),
     setBody: (hex) => (bodyColor.value.set(hex), wake()),
     setArms: (hex) => (armColor.value.set(hex), wake()),
@@ -496,11 +663,29 @@ export async function createView(canvas, parts, base) {
       if (now) lamp = { ...lampGoal };
       wake();
     },
-    // get the room for n arms ready, then show it
-    prepare: async (n) => (rooms[n] ||= build(n, await load(n))),
+    // get the room for layout n ready, then show it
+    prepare: async (n) => {
+      if (!rooms[n]) await (getting[n] ||= make(n).finally(() => delete getting[n]));
+      if (trip) {                      // one change after the other; the running one hurries up
+        if (document.hidden) arrive();
+        else { trip.quick = true; await trip.over; }
+      }
+    },
+    // only fetch its files, for when somebody is about to choose it
+    fetch: (n) => { if (!rooms[n] && !getting[n]) fetched(n).catch(() => {}); },
     show: (n) => {
-      now = rooms[n];
-      for (const r of Object.values(rooms)) r.room.visible = r === now;
+      const from = now, to = rooms[n];
+      if (to === from) return wake();
+      arrive();
+      now = to;
+      paint = sets.find((s) => s !== paint);
+      partList().forEach(fit);         // setArms(n) came before
+      to.paints.forEach((u, k) => (u.value = paint[k].texture));
+      let done;
+      const over = new Promise((r) => (done = r));
+      trip = { from, to, t: 0, hold: 3, arms: pairs(from.hours, to.hours), out: misfits(from, to), into: misfits(to, from), done, over };
+      pose();
+      if (document.hidden) arrive();
       wake();
     },
     painted: (k) => (paint[k].texture.needsUpdate = true),
@@ -519,6 +704,7 @@ export async function createView(canvas, parts, base) {
     },
     picture: async (w, h) => {
       const old = renderer.getPixelRatio(), s = [canvas.clientWidth, canvas.clientHeight], room = { ...cam.room };
+      arrive(); place(now);
       cam.room.top = cam.room.bottom = 0;
       placeCamera();
       renderer.setPixelRatio(1);

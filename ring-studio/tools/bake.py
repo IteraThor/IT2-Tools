@@ -1,12 +1,13 @@
 """Light for the web page: builds the scene in Blender, traces the light, writes bake_*.npz for pack.py.
-blender -b --factory-startup -P bake.py -- arm.json OUT_FOLDER SAMPLES room|led 3|4 [preview.png]
+blender -b --factory-startup -P bake.py -- arm.json OUT_FOLDER SAMPLES room|led LAYOUT [preview.png]
+LAYOUT: 3 | 3-flipped | 3-bottom | 3-top | 4, as in js/ring.js; 3-bottom and 4 also with -flat, -open or -wide, 3-top and 4 with -below or -widebelow (open at the bottom) for the other rings.
 One light per run: with AMD cards Blender 5.3 crashes on the second trace of a session.
 Same directions as on the page: x right, y up, z out of the wall, ring axis at 0; 1 unit = 100 mm. Baseplate top z = 0, board face 50, ring front 181 mm."""
 import bpy,sys,json,math,numpy as np,time
 from pathlib import Path
 sys.dont_write_bytecode=True; sys.path.insert(0,str(Path(__file__).resolve().parent)); from digits import numbers
 from mathutils import Vector
-A=sys.argv[sys.argv.index('--')+1:]; OUT=A[1]; SPP=int(A[2]); WHICH=A[3]; HOURS=(1,5,9) if A[4]=="3" else (1.5,4.5,7.5,10.5); PRE=A[5] if len(A)>5 else None; K=.01; T0=time.time()
+A=sys.argv[sys.argv.index('--')+1:]; OUT=A[1]; SPP=int(A[2]); WHICH=A[3]; HOURS={"3":(1,5,9),"3-flipped":(3,7,11),"3-bottom":(2,6,10),"3-top":(4,8,12),"4":(1.5,4.5,7.5,10.5)}[A[4].removesuffix("-flat").removesuffix("-open").removesuffix("-wide").removesuffix("-below").removesuffix("-widebelow")]; SHAPE=(A[4].split("-")+[""])[-2] if A[4].endswith(("-flat","-open","-wide","-below","-widebelow")) else ""; FOUR=A[4][0]=="4"; PRE=A[5] if len(A)>5 else None; K=.01; T0=time.time()
 bpy.ops.wm.read_factory_settings(use_empty=True); sc=bpy.context.scene; sc.render.engine='CYCLES'
 pr=bpy.context.preferences.addons['cycles'].preferences; dev='CPU'
 for t in('OPTIX','CUDA','HIP','ONEAPI'):
@@ -34,6 +35,28 @@ def lathe(prof,n): # prof: (r,z) list -> grid of points, closed around; column 0
     for i in range(len(p)-1):
         for j in range(n): q=(j+1)%n; F.append((i*n+j,i*n+q,(i+1)*n+q,(i+1)*n+j))
     return V,F
+def way(n): # the ring's way in js/ring.js: n points along the middle of the front, as x, y, outwards x, outwards y; an open ring from round end to round end
+    R0,W=353.725,366.1; T=W-R0; e=30 if FOUR else 45
+    if SHAPE=='flat':
+        top=323.5 if FOUR else 269.1; a=math.radians(e-(.39 if FOUR else .32)); rho=(top-W*math.cos(a))/(1-math.cos(a)); cx=(W-rho)*math.sin(a); q=rho-T; y=top-T; L=2*(cx+q*a+(math.pi-a)*R0); u=L*np.arange(n)/n
+    else: t=math.radians({'open':e-1.232,'below':e-1.232,'wide':(45 if FOUR else 60)-3.13,'widebelow':(45 if FOUR else 60)-3.13}[SHAPE]); w=np.linspace(t,2*math.pi-t,n)+(math.pi if SHAPE.endswith('below') else 0); return np.column_stack([R0*np.sin(w),R0*np.cos(w),np.sin(w),np.cos(w)])
+    out=[]
+    for v in u:
+        s=-1 if v>L/2 else 1; t=L-v if v>L/2 else v
+        if t<=cx: out.append((s*t,y,0,1)); continue
+        w=(t-cx)/q
+        if w<a: out.append((s*(cx+q*math.sin(w)),y-q+q*math.cos(w),s*math.sin(w),math.cos(w))); continue
+        w=(v-L/2)/R0+math.pi; out.append((R0*math.sin(w),R0*math.cos(w),math.sin(w),math.cos(w)))
+    return np.array(out)
+def around(prof,n): # like lathe, along the way of this ring
+    if not SHAPE: return lathe(prof,n)
+    p=np.array(prof); w=way(n); d=p[:,0]-3.53725; V=np.stack([w[:,0]*K+np.outer(d,w[:,2]),w[:,1]*K+np.outer(d,w[:,3]),np.outer(p[:,1],np.ones(n))],-1).reshape(-1,3); m=n if SHAPE=='flat' else n-1
+    return V,[(i*n+j,i*n+(j+1)%n,(i+1)*n+(j+1)%n,(i+1)*n+j) for i in range(len(p)-1) for j in range(m)]
+def ends(prof,n=24): # the two round ends of an open ring: the outer half of the profile, turned
+    p=np.array([q for q in prof if q[0]>=3.53725]); d=p[:,0]-3.53725; w=way(3)[[0,2]]
+    for c,s in zip(w,(-1,1)):
+        a=np.linspace(0,math.pi,n)*s; nx=c[2]*np.cos(a)+c[3]*np.sin(a); ny=c[3]*np.cos(a)-c[2]*np.sin(a); V=np.stack([c[0]*K+np.outer(d,nx),c[1]*K+np.outer(d,ny),np.outer(p[:,1],np.ones(n))],-1).reshape(-1,3)
+        obj('end',V,[(i*n+j,i*n+j+1,(i+1)*n+j+1,(i+1)*n+j) for i in range(len(p)-1) for j in range(n-1)],RING)
 bake=[]
 # wall 3.2 x 2.4 m
 V,F=grid(-16,16,-12,12,385,289,-.22); wall=obj('wall',V,F,WALL); bake.append(('wall',wall))
@@ -59,10 +82,11 @@ def prof():
     for i in range(13): a=math.pi/4*(1-i/12); r.append(((352.1+14*math.cos(a))*K,z(9.9-14*math.sin(a))))
     for i in range(1,9): r.append((366.1*K,z(9.9+17.55*i/8)))
     return r
-PR=prof(); NA=768; V,F=lathe(PR,NA); ring=obj('ring',V,F,RING); bake.append(('ring',ring))
+PR=prof(); NA=768; V,F=around(PR,NA); ring=obj('ring',V,F,RING); bake.append(('ring',ring))
 z=lambda q:(181-q)*K
-V,F=lathe([(3.661,z(27.45)),(3.524,z(27.45)),(3.524,z(6.25)),(3.479,z(7.3)),(3.433,z(10.83)),(3.4135,z(11.25))],NA); back=obj('ringback',V,F,RING)
-V,F=lathe([(3.518,z(25)),(3.518,z(9))],NA); led=obj('led',V,F,LED)
+if SHAPE in('open','wide','below','widebelow'): ends([(3.53725,z(0))]+PR+[(3.53725,z(27.45))])
+V,F=around([(3.661,z(27.45)),(3.524,z(27.45)),(3.524,z(6.25)),(3.479,z(7.3)),(3.433,z(10.83)),(3.4135,z(11.25))],NA); back=obj('ringback',V,F,RING)
+V,F=around([(3.518,z(25)),(3.518,z(9))],NA); led=obj('led',V,F,LED)
 # arms at 1, 5 and 9 o'clock, or four of them as an X; the arm of the file stands at -60 degrees around (375.38, 0)
 arm=json.load(open(A[0])); M={'leg':PLA,'shoe':BLK,'lid':PLA,'glass':BLK,'black':BLK,'steel':STEEL}; arms=[]
 def cut(P,N,I,L): # halve long sides until all are shorter than L, so the light has enough points

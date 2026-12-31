@@ -1,10 +1,12 @@
 import { createView, TEX_PAD } from "./view.js";
-import { loadParts, LEN, PARTS, PART_LEN, midOf, isLeg, setArms, BAND, FLAT_V0, FLAT_V1, R0 } from "./ring.js";
+import { LEN, isEnd, lenOf, startOf, setArms, within, way, partList, layoutOf, legNames, kindOf, blocked, joints, onJoint, hourAt, clockAt, later, hasHour, angleAt, turnAt, fromAngle, wayAt, ARMS, BAND, FLAT_V0, FLAT_V1 } from "./ring.js";
 import { fitWord, forgetFits } from "./fit.js";
+import { seatsFor, makeRoom, isHidden } from "./seats.js";
 import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isClear, partsOf, lineOf, forgetFonts } from "./art.js";
 import { PATTERNS, PALETTES, CALM } from "./patterns.js";
 import { OWN, isOwn, nameOf, addFont, dropFont, restoreFonts } from "./ownfonts.js";
 import { estimate, usedInks, makeFile } from "./print.js";
+import { plates } from "./file3mf.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -19,7 +21,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const root = document.documentElement;
 
 // ---------------------------------------------------------------- what is on the ring
-// own = the person chose the colors, font and slant the same for the letters; gone = hours without a word
+// own = the person chose the colors; font = one font for all words; gone = hours without a word
 let art = { arms: 3, colors: [...PALETTES[0]], own: false, pattern: null, items: [] };
 const ui = { tool: "pattern", color: 1, sel: null, copy: 0, night: false, fine: false };
 const KEY = "it2-ring-studio-2";
@@ -29,36 +31,37 @@ let saved = JSON.stringify(art), nextId = 1;
 const selected = () => art.items.find((i) => i.id === ui.sel) || null;
 const newId = () => nextId++;
 const design = (id) => PATTERNS.find((p) => p.id === id);
-// Designs are made for three arms. With four, standing as an X, words go between them: 12, 3, 6 and 9 o'clock.
-const clockOf = (hour, arms) => (arms === 4 ? { 2: 3, 4: 3, 8: 9, 10: 9 }[hour] ?? hour : hour);
-// Words that belong to an hour (hour = from the design, at = added with +) stand on it. With four arms there is a
-// joint: fit.js puts it between two letters.
-const spotOf = (it, a) => (LEN * (it.hour === undefined ? it.at : clockOf(it.hour, a.arms))) / 12;
+// Words that belong to an hour (hour = from the design, at = added with +) stand on it; clock = where that hour of the
+// design is with these arms (see seats.js). Where there is a joint, fit.js puts it between two letters.
+const clockOf = (it, a) => it.clock ?? seatsFor(layoutOf(a), [it.hour])(it.hour).clock;
+const spotOf = (it, a) => hourAt(it.hour === undefined ? it.at : clockOf(it, a));
 // puts them there; true when something moved
-function seat(a = art) {
+const seat = (a = art) => within(layoutOf(a), () => seatNow(a));
+function seatNow(a) {
   let moved = false;
   for (const it of a.items) {
     if (it.type !== "text" || (it.hour ?? it.at) === undefined) continue;
-    const u = spotOf(it, a), { off, open } = a.arms === 4 ? fitWord(it) : { off: 0, open: 0 };
+    const u = spotOf(it, a), { off, open } = onJoint(u) ? fitWord(it) : { off: 0, open: 0 };
     if (Math.abs(u - it.u) + Math.abs(off - (it.off || 0)) + Math.abs(open - (it.open || 0)) > 0.01) Object.assign(it, { u, off, open }), (moved = true);
   }
   return moved;
 }
 // The art with another design on it. A design brings words for some hours of the clock; words the person
 // wrote stay at their hour in the look of the new design, and words that were moved stay as they are.
-function dressed(a, id, pattern = { id, size: 1, seed: 4 }) {
-  const d = design(id), loose = a.items.filter((i) => i.hour === undefined).map((i) => ({ ...i, slant: !!d?.slant })), mine = a.items.filter((i) => i.mine && i.hour !== undefined), gone = a.gone || [];
+const dressed = (a, id, pattern) => within(layoutOf(a), () => dressedNow(a, id, pattern));
+function dressedNow(a, id, pattern = { id, size: 1, seed: 4 }) {
+  const d = design(id), loose = a.items.filter((i) => i.hour === undefined).map((i) => ({ ...i })), mine = a.items.filter((i) => i.mine && i.hour !== undefined), gone = a.gone || [];
   const far = (u) => loose.every((k) => copiesOf(k).every((q) => Math.abs(wrapU(q.u - u)) > 45));
   seat({ ...a, items: loose });
   const look = d?.words || [], main = look[0], spec = [...look], has = new Set(look.map((w) => w[2]));
   for (const m of mine) if (!has.has(m.hour)) spec.push(main ? [m.text, main[1], m.hour, main[3], main[4]] : [m.text, m.font, m.hour, m.size, m.color]);
-  const words = [], taken = new Set(), first = (w) => (mine.some((m) => m.hour === w[2]) ? 0 : 1);
+  const seatOf = seatsFor(layoutOf(a), spec.map((w) => w[2])), words = [], taken = new Set(), first = (w) => (mine.some((m) => m.hour === w[2]) ? 0 : 1);
   for (const [text, font, hour, size, color] of spec.sort((x, y) => first(x) - first(y))) {
-    const own = mine.find((m) => m.hour === hour), clock = clockOf(hour, a.arms);
+    const own = mine.find((m) => m.hour === hour), { clock, repeat } = seatOf(hour);
     if (gone.includes(hour) || taken.has(clock)) continue;
-    const it = { id: 1000 + hour, type: "text", text: own?.text ?? text, font: a.font || font, slant: !!d?.slant, u: 0, v: BAND / 2, size, rot: 0, color, repeat: 1, hour, mine: !!own };
+    const it = { id: 1000 + hour, type: "text", text: own?.text ?? text, font: a.font || font, u: 0, v: BAND / 2, size, rot: 0, color, repeat, hour, clock, mine: !!own };
     seat({ ...a, items: [it] });
-    if (!far(it.u)) continue;
+    if (!copiesOf(it).every((q) => far(q.u)) || (way.shape && !own && isHidden(it))) continue;
     taken.add(clock);
     words.push(it);
   }
@@ -102,8 +105,7 @@ function restore() {
     if (!s?.art?.colors) return;
     art = s.art;
     delete art.flat;
-    delete art.slant;                // was a choice once; now only some designs slant their words
-    for (const i of art.items) i.slant = !!design(art.pattern?.id)?.slant;
+    for (const i of [art, ...art.items]) delete i.slant; // older versions could slant words
     art.items = art.items.filter((i) => i.type === "text"); // older versions had drawings
     for (const i of [art, ...art.items]) if (i.font) i.font = closest(i.font);
     if (art.pattern && !design(art.pattern.id)) art = dressed(art, null); // a design that is no longer offered: words and colors of the user stay
@@ -123,10 +125,10 @@ let moving = null;                   // a word being dragged: the art gives way 
 const shown = () => { const a = trial || art; return moving ? { ...a, moving } : a; };
 function settle() { const it = moving; moving = null; if (it) repaint(partsOf(it)); }
 function paintPartNow(k, patternToo) {
-  const { canvas, ctx } = view.paint[k], px = canvas.width / (PART_LEN + 2 * TEX_PAD), mid = midOf(k), a = shown();
-  const u0 = mid - PART_LEN / 2 - TEX_PAD, u1 = mid + PART_LEN / 2 + TEX_PAD;
-  if (patternToo) {
-    under[k] ||= el("canvas", { width: canvas.width, height: canvas.height }).getContext("2d", { willReadFrequently: true });
+  const { canvas, ctx } = view.paint[k], long = lenOf(k), px = canvas.width / (long + 2 * TEX_PAD), a = shown();
+  const u0 = startOf(k) - TEX_PAD, u1 = u0 + long + 2 * TEX_PAD;
+  if (patternToo || under[k]?.canvas.width !== canvas.width) {
+    if (under[k]?.canvas.width !== canvas.width) under[k] = el("canvas", { width: canvas.width, height: canvas.height }).getContext("2d", { willReadFrequently: true });
     under[k].setTransform(px, 0, 0, px, -u0 * px, TEX_PAD * px);
     drawPattern(under[k], a, a.colors, u0, u1);
   }
@@ -142,8 +144,8 @@ function repaint(parts) {
   if (!moving && design(art.pattern?.id)?.quiet) patternDirty = true; // its lines give way to words
   paintRaf ||= requestAnimationFrame(() => {
     paintRaf = 0;
-    if (patternDirty) for (let k = 0; k < PARTS; k++) todo.add(k);
-    for (const k of todo) paintPartNow(k, patternDirty);
+    if (patternDirty) for (const k of partList()) todo.add(k);
+    for (const k of todo) if (kindOf(k)) paintPartNow(k, patternDirty);
     todo.clear();
     patternDirty = false;
     view.setBody(shown().colors[0]);
@@ -155,33 +157,78 @@ function repaintAll() {
   patternDirty = true;
   repaint([]);
 }
-// number of arms: get that room first, then turn ring, paint and words together
+// layout of the arms: get that room first, then turn ring, paint and words together
 async function syncArms() {
-  const n = art.arms === 4 ? 4 : 3;
-  for (const b of document.querySelectorAll("[data-arms]")) b.setAttribute("aria-pressed", String(+b.dataset.arms === n));
-  try { await view.prepare(n); } catch (e) { console.error(e); return say("The other scene could not be loaded."); }
-  if (n !== (art.arms === 4 ? 4 : 3)) return;
+  const n = layoutOf(art);
+  for (const b of document.querySelectorAll("[data-arms]")) b.setAttribute("aria-pressed", String(+b.dataset.arms === art.arms));
+  $("layout").querySelector("svg").outerHTML = miniRing(n);
+  const late = setTimeout(() => say("Loading this ring …"), 700);
+  try { await view.prepare(n); } catch (e) { console.error(e); return say("The other scene could not be loaded."); } finally { clearTimeout(late); }
+  if (n !== layoutOf(art)) return;
   setArms(n);
   view.show(n);
   repaintAll();
 }
-async function pickArms(n) {
-  if (n === art.arms) return;
+let roundPlace;                      // where the person had the arm on the round ring, for the way back from another shape
+async function pickArms(arms, place, shape) {
+  if (!art.shape) roundPlace = art.place;
+  if (arms === 3 && shape) place = placeFor(shape);
+  if (layoutOf({ arms, place, shape }) === layoutOf(art)) return;
   if (placing) finish();
-  art = { ...dressed({ ...art, arms: n }, art.pattern?.id ?? null, art.pattern), colors: art.colors };
+  const next = { ...art, arms, place, shape }, again = (a) => dressed(a, art.pattern?.id ?? null, art.pattern);
+  art = { ...again(makeRoom(next, art, again({ ...next, items: art.items.filter((i) => i.hour !== undefined) }).items)), colors: art.colors };
   if (!selected()) leave();
   commit();
   await syncArms();
   tray();
   spools();
 }
+// Three arms: one of them points straight at the 11, 6, 3 or 20 of the board, named as in the IT2 manual.
+const PLACES = [{ id: undefined, at: 11, what: "Standard" }, { id: "flipped", at: 6, what: "Turned by 180°" }, { id: "bottom", at: 3, what: "Stand or low ceiling" }, { id: "top", at: 20, what: "Not recommended" }];
+// The other rings. With three arms one of them points at the 3 then, or at the 20 if the ring is open at the bottom.
+const FORMS = [{ id: undefined, name: "Round", what: "The normal ring" }, { id: "flat", name: "Flat top", what: "For low ceilings" }, { id: "open", name: "Open top", what: "Nothing at the top" }, { id: "wide", name: "Extra wide top", what: "Open from arm to arm" }, { id: "below", name: "Open bottom", what: "Nothing below" }, { id: "widebelow", name: "Extra wide bottom", what: "Open from arm to arm" }];
+const placeFor = (shape) => (/below$/.test(shape) ? "top" : "bottom");
+const form = () => FORMS.find((f) => f.id === (ARMS[layoutOf(art)].shape));
+// the ring with its arms, small; the straight one stands out
+const miniRing = (n) => `<svg viewBox="0 0 40 40" aria-hidden="true">${ARMS[n].shape ? within(n, () => { const a = way.tip ? 12 : 0, p = Array.from({ length: 73 }, (_, i) => wayAt(a + ((LEN - 2 * a) * i) / 72 - (a || i < 72 ? 0 : 0.01))); return `<path d="M${p.map((q) => `${(20 + q.x / 27.2).toFixed(2)} ${(20 - q.y / 27.2).toFixed(2)}`).join("L")}"/>`; }) : '<circle cx="20" cy="20" r="13"/>'}<circle class="f" cx="20" cy="20" r="5"/>${ARMS[n].legs.map((k) => `<path class="cam${k % 3 ? "" : " main"}" d="M20 3.5v7" transform="rotate(${(k + ARMS[n].turn) * 30} 20 20)"/>`).join("")}</svg>`;
+function openPlaces() {
+  closePops("places");
+  const box = $("places"), b = $("layout").getBoundingClientRect(), beside = innerWidth >= 1100; // beside the ring there is room: it stays open there, so people can try them all
+  $("note").classList.remove("on");
+  const choice = (n, on, title, what, go, warn = "") => el("button", { className: warn, disabled: !go, "aria-pressed": String(on), innerHTML: `${miniRing(n)}<span><b>${title}</b><small>${what}</small></span>`, onclick: go, onpointerenter: () => view.fetch(n) });
+  const again = (group) => { openPlaces(); box.querySelectorAll(".choices")[group].querySelector('[aria-pressed="true"]').focus({ preventScroll: true }); };
+  const three = art.arms === 3, now = form(), back = art.shape ? roundPlace : art.place;
+  box.replaceChildren(el("h2", { textContent: "Ring shape" }), el("div", { className: "choices", role: "group" }, ...FORMS.map((f) => {
+    const place = f.id ? placeFor(f.id) : back;
+    return choice(layoutOf({ arms: art.arms, place, shape: f.id }), f === now, f.name, f.what, () => {
+      closePops();
+      pickArms(art.arms, place, f.id);
+      if (three || beside) again(0); // the arm below follows the shape
+    });
+  })));
+  // the round ring can be turned any way, the others have only one
+  const arm = PLACES.find((p) => p.id === art.place);
+  if (three) box.append(el("h2", { textContent: "Where does one arm point?" }), el("div", { className: `choices${art.shape ? " one" : ""}`, role: "group" }, ...(art.shape
+    ? [choice(layoutOf(art), true, `At the ${arm.at}`, `The only way for this ring${arm.id === "top" ? ". An arm at the 20 works, but is not recommended" : ""}`, null)]
+    : PLACES.map((p) => choice(layoutOf({ arms: 3, place: p.id }), p === arm, `At the ${p.at}`, p.what, () => {
+      closePops();
+      pickArms(3, p.id);
+      if (beside) again(1);
+      if (p.id === "top") say("An arm at the 20 works, but is not recommended.", 5000);
+    }, p.id === "top" ? "warn" : "")))));
+  box.hidden = false;
+  $("layout").setAttribute("aria-expanded", "true");
+  const w = box.offsetWidth;
+  box.style.left = `${beside ? 24 : clamp(b.left + b.width / 2 - w / 2, 12, innerWidth - w - 12)}px`;
+  box.style.top = `${b.bottom + 12}px`;
+}
 // change one item and repaint only the parts it was and is on
 function change(it, props) {
   const before = partsOf(it);
   Object.assign(it, props);
   if ("text" in props) { it.mine = true; seat(); }
-  else if ("u" in props) { if (it.hour !== undefined) (art.gone ||= []).push(it.hour); delete it.hour; delete it.at; it.off = it.open = 0; }  // moved by hand: stays where it is put
-  else if ("size" in props || "repeat" in props) { if (it.hour !== undefined) it.at = clockOf(it.hour, art.arms); delete it.hour; seat(); } // out of the design's hands now
+  else if ("u" in props) { if (it.hour !== undefined) (art.gone ||= []).push(it.hour); delete it.hour; delete it.clock; delete it.at; delete it.home; it.off = it.open = 0; }  // moved by hand: stays where it is put
+  else if ("size" in props || "repeat" in props) { if (it.hour !== undefined) it.at = clockOf(it, art); delete it.hour; delete it.clock; seat(); } // out of the design's hands now
   repaint([...before, ...partsOf(it)]);
 }
 
@@ -257,6 +304,7 @@ function closePops(keep) {
   if (keep !== "picker") $("picker").hidden = true;
   if (keep !== "fonts" && !$("fonts").hidden) { $("fonts").hidden = true; room(); }
   if (keep !== "spot" && !$("spot").hidden) { $("spot").hidden = true; room(); }
+  if (keep !== "places") { $("places").hidden = true; $("layout").setAttribute("aria-expanded", "false"); }
   if (keep !== "sheet") { $("sheet").hidden = true; $("print").setAttribute("aria-expanded", "false"); }
 }
 
@@ -297,7 +345,7 @@ function openFonts() {
   closePops("fonts");
   const box = $("fonts"), now = fontNow(), s = selected() || wordsAround()[0], text = s?.text.trim().slice(0, 10) || "Text";
   box.replaceChildren(
-    el("div", { className: "faces" }, ...[...OWN, ...FONTS].map((f) => { const b = el("button", { className: "face", title: nameOf(f), "aria-label": nameOf(f), "aria-pressed": String(now === f), textContent: text, onclick: () => allWords({ font: f }) }); b.style.font = fontCss(f, f === "Press Start 2P" ? 14 : 23); if (s?.slant) b.style.fontStyle = "oblique"; return b; })),
+    el("div", { className: "faces" }, ...[...OWN, ...FONTS].map((f) => { const b = el("button", { className: "face", title: nameOf(f), "aria-label": nameOf(f), "aria-pressed": String(now === f), textContent: text, onclick: () => allWords({ font: f }) }); b.style.font = fontCss(f, f === "Press Start 2P" ? 14 : 23); return b; })),
     el("div", { className: "more" }, isOwn(now) ? el("button", { className: "pill", textContent: "Remove this font", onclick: () => forgetFont(now) }) : null,
       el("button", { className: "pill", title: "It stays in this browser and is not uploaded", textContent: "Use your own font", onclick: () => $("fontfile").click() })));
   box.hidden = false;
@@ -310,13 +358,13 @@ function openFonts() {
 // Where the chosen word sits: the ring as a clock with its arms, and arrows for small steps as seen on the screen.
 function openSpot(it) {
   closePops("spot");
-  const box = $("spot"), n = it.repeat || 1, now = () => copyOf(it).u, base = (u) => u - ((ui.copy || 0) * LEN) / n;
+  const box = $("spot"), n = it.repeat || 1, now = () => copyOf(it).u, base = (u) => later(u, -(ui.copy || 0), n);
   const hand = el("i", { className: "hand" }), show = () => {
-    hand.style.transform = `rotate(${(now() / LEN) * 360}deg)`;
-    hours.forEach((b, h) => b.setAttribute("aria-pressed", String(Math.abs(wrapU(now() - (LEN * h) / 12)) < (it.at === undefined && it.hour === undefined ? 1.5 : 15)))); // on an hour the joint may move it a little
+    hand.style.transform = `rotate(${clockAt((now() + LEN) % LEN) * 30}deg)`;
+    hours.forEach((b, h) => b.setAttribute("aria-pressed", String(Math.abs(wrapU(now() - hourAt(h))) < (it.at === undefined && it.hour === undefined ? 1.5 : 15)))); // on an hour the joint may move it a little
   };
-  const arms = Array.from({ length: PARTS }, (_, k) => k).filter(isLeg).map((k) => { const a = el("i", { className: "arm" }); a.style.transform = `rotate(${(midOf(k) / LEN) * 360}deg)`; return a; });
-  const hours = Array.from({ length: 12 }, (_, h) => { const b = el("button", { textContent: h || 12, "aria-label": `${h || 12} o'clock`, onclick: () => { putAt(it, base((LEN * h) / 12), it.v); after(); commit(); } }), a = (h / 12) * 2 * Math.PI; b.style.left = `${50 + 36 * Math.sin(a)}%`; b.style.top = `${50 - 36 * Math.cos(a)}%`; return b; });
+  const arms = way.legs.map((k) => { const a = el("i", { className: "arm" }); a.style.transform = `rotate(${(k + way.turn) * 30}deg)`; return a; });
+  const hours = Array.from({ length: 12 }, (_, h) => { const b = el("button", { textContent: h || 12, "aria-label": `${h || 12} o'clock`, disabled: !hasHour(h), onclick: () => { putAt(it, base(hourAt(h)), it.v); after(); commit(); } }), a = (h / 12) * 2 * Math.PI; b.style.left = `${50 + 36 * Math.sin(a)}%`; b.style.top = `${50 - 36 * Math.cos(a)}%`; return b; });
   const after = () => { show(); goTo(it); };
   // right, up: mm as the word reads
   const nudge = (right, up) => {
@@ -417,13 +465,14 @@ function room() {
 
 // Each pattern is shown as a short piece of the ring in the current colors.
 let chipRaf = 0;
+const plain = { arms: 3, place: undefined, shape: undefined };
 function chips() {
   if (chipRaf) return;
-  chipRaf = requestAnimationFrame(() => {
+  chipRaf = requestAnimationFrame(() => within("3", () => { // always the round ring with three arms
     chipRaf = 0;
     const flat = el("canvas", { width: 224, height: 72 }).getContext("2d", { willReadFrequently: true }), px = 72 / (FLAT_V1 - FLAT_V0 + 5);
     for (const b of document.querySelectorAll(".chip")) {
-      const id = b.dataset.id || null, a = art.pattern?.id === id ? art : dressed({ ...art, items: [] }, id), u0 = -112 / px, d = design(id);
+      const id = b.dataset.id || null, a = art.pattern?.id !== id ? dressed({ ...art, ...plain, items: [] }, id) : layoutOf(art) === "3" ? art : dressed({ ...art, ...plain }, id, art.pattern), u0 = -112 / px, d = design(id);
       const mid = id === "segments" ? LEN / 40 : id === "wings" ? LEN / 6 : id === "shift" || id === "sakura" || id === "seigaiha" ? LEN / 4 : d?.quiet ? 14 + (a.items.find((i) => i.hour === 0)?.u ?? 0) : 0;
       flat.setTransform(px, 0, 0, -px, 112 - mid * px, 72 + (FLAT_V0 - 2.5) * px);
       drawPattern(flat, a, a.colors, mid + u0, mid - u0);
@@ -437,7 +486,7 @@ function chips() {
       c.clearRect(0, 0, 224, 108);
       for (let x = 6; x < 218; x++) { const d = (x - 112) / 112; c.drawImage(flat.canvas, x, 0, 1, 72, x, 8 + 22 * d * d, 1, 72); }
     }
-  });
+  }));
 }
 let tryTimer = 0;
 function tryOn(id) {
@@ -462,10 +511,12 @@ function pickPattern(id) {
 const wordsAround = () => art.items.filter((i) => i.type === "text").sort((a, b) => a.u - b.u);
 // Adding and moving: the ring shows free fields, a click on one puts the word there. The word is only painted once it
 // is down: painting it at every move of the pointer was too slow. When a word is dragged, full hours attract it.
-const hourNear = (u, reach) => { const h = Math.round((u * 12) / LEN) % 12; return Math.abs(wrapU(u - (LEN * h) / 12)) < reach ? h : null; };
+const hourNear = (u, reach) => { const h = Math.round(clockAt(u)) % 12; return hasHour(h) && Math.abs(wrapU(u - hourAt(h))) < reach ? h : null; };
 const reach = (u) => clamp(view.scaleAt(u, BAND / 2) * 14, 2.5, 16);
 function putAt(it, u, v) {
-  change(it, { u: (u + LEN) % LEN, v });
+  u = (u + LEN) % LEN;
+  if (way.tip) { const half = 14 + (it.rot ? 0 : boxOf(it).w / 2); u = clamp(u, Math.min(half, LEN / 2), Math.max(LEN - half, LEN / 2)); } // not beyond the ends of an open ring
+  change(it, { u, v });
   const h = hourNear(it.u, reach(it.u));
   if (h === null) return;
   const before = partsOf(it);
@@ -475,21 +526,19 @@ function putAt(it, u, v) {
 }
 function addText() {
   const like = wordsAround()[0];
-  startPlacing({ id: newId(), type: "text", text: "YOUR TEXT", font: art.font || like?.font || "Righteous", slant: !!design(art.pattern?.id)?.slant, u: 0, v: BAND / 2, size: 9, rot: 0, color: like?.color || bestInk(), repeat: 1 }, true);
+  startPlacing({ id: newId(), type: "text", text: "YOUR TEXT", font: art.font || like?.font || "Righteous", u: 0, v: BAND / 2, size: 9, rot: 0, color: like?.color || bestInk(), repeat: 1 }, true);
 }
 const moveText = (it) => startPlacing(it, false);
-// [middle, half the length] of what the arms hide, in mm along the ring; estimated from the scene
-const armSpots = () => Array.from({ length: PARTS }, (_, k) => k).filter(isLeg).map((k) => [midOf(k), 25]);
 // All words at equal distances, middle to middle, in the order they have now. Of all ways to turn that round the ring:
 // first nothing behind an arm, then the same left and right, then few joints in words, then the shortest way.
 // If they are even already, only a really different set of places counts (never the same places with the words
 // swapped), and only one that is as good; otherwise they stay.
 function spreadWords() {
-  const list = wordsAround(), n = list[0].repeat || 1, arms = armSpots(), joints = Array.from({ length: PARTS }, (_, k) => midOf(k) + PART_LEN / 2);
-  const onHour = (u) => { const h = Math.round((u * 12) / LEN); return Math.abs(u - (LEN * h) / 12) < 0.5 ? h % 12 : null; };
+  const list = wordsAround(), n = list[0].repeat || 1, arms = blocked(), seams = joints();
+  const onHour = (u) => hourNear(u, 0.5);
   const cost = (it, u) => {
     const half = boxOf(it).w / 2, at = copiesOf({ ...it, u, off: 0 }).map((q) => q.u), over = (spots) => at.filter((a) => spots.some(([m, l]) => Math.abs(wrapU(m - a)) < half + l)).length;
-    return 100 * over(arms) + (art.arms === 4 && onHour(u) !== null ? 0 : 3 * over(joints.map((j) => [j, 0])));
+    return 100 * over(arms) + (onHour(u) !== null && onJoint(hourAt(onHour(u))) ? 0 : 3 * over(seams.map((j) => [j, 0])));
   };
   const near = (it, u) => Math.min(...copiesOf({ ...it, u, off: 0 }).map((q) => Math.abs(wrapU(q.u - it.u))));
   let best = null;
@@ -512,7 +561,7 @@ function spreadWords() {
     for (const it of [...list].sort((a, b) => (b.repeat || 1) - (a.repeat || 1))) {
       let top = null;
       for (let u = 0; u < LEN / (it.repeat || 1); u += LEN / 720) {
-        const own = copiesOf({ ...it, u, off: 0 }).map((q) => q.u), gap = put.length ? Math.min(...own.flatMap((a) => put.map((b) => Math.abs(wrapU(a - b))))) : 0, c = cost(it, u) - gap + near(it, u) / LEN;
+        const own = copiesOf({ ...it, u, off: 0 }).map((q) => q.u), gap = put.length ? Math.min(...own.flatMap((a) => put.map((b) => Math.abs(wrapU(a - b))))) : 0, bad = cost(it, u), c = bad + Math.floor(bad / 100) * LEN - gap + near(it, u) / LEN; // no distance is worth a hidden word
         if (!top || c < top.c) top = { c, u, own };
       }
       put.push(...top.own);
@@ -533,8 +582,8 @@ function spreadWords() {
 // full hours where the word covers no other word and no arm hides it
 function freeHours(it) {
   const w = boxOf(it).w / 2, others = art.items.filter((o) => o !== it).flatMap((o) => copiesOf(o).map((q) => [q.u, boxOf(o).w / 2 + 3]));
-  const arms = armSpots();
-  const free = (list) => Array.from({ length: 12 }, (_, h) => h).filter((h) => list.every(([u, half]) => Math.abs(wrapU(u - (LEN * h) / 12)) > w + half));
+  const arms = blocked();
+  const free = (list) => Array.from({ length: 12 }, (_, h) => h).filter((h) => hasHour(h) && list.every(([u, half]) => Math.abs(wrapU(u - hourAt(h))) > w + half));
   return [free([...others, ...arms]), free(arms), free([])].find((f) => f.length);
 }
 function startPlacing(it, isNew) {
@@ -560,14 +609,14 @@ function putDown(h) {
   const { it, isNew } = placing;
   stopPlacing();
   if (isNew) { it.at = h; art.items.push(it); seat(); }
-  else putAt(it, (LEN * h) / 12, it.v);
+  else putAt(it, hourAt(h), it.v);
   repaint(partsOf(it));
   commit();
   edit(it);
 }
 // the field nearest to the pointer, from anywhere in the picture: the direction counts
 function fieldUnder(e) {
-  const p = view.pick(e.clientX, e.clientY, 420), far = (h) => Math.abs(wrapU(p.u - (LEN * h) / 12));
+  const p = view.pick(e.clientX, e.clientY, 420), far = (h) => Math.abs(wrapU(p.u - hourAt(h)));
   return p ? placing.fields.reduce((a, b) => (far(b) < far(a) ? b : a)) : null;
 }
 
@@ -577,9 +626,9 @@ let camera = null;                   // where the camera stood before it went to
 const copyOf = (it) => { const q = copiesOf(it); return q[ui.copy] || q[0]; };
 // close to the word, turned so that it reads level
 function goTo(it) {
-  const q = copyOf(it), g = view.goal, a = (q.u / LEN) * 2 * Math.PI, turn = a + (q.low ? Math.PI : 0) - (it.rot || 0);
+  const q = copyOf(it), g = view.goal, turn = turnAt(q.u) + (q.low ? Math.PI : 0) - (it.rot || 0);
   camera ||= { near: g.near };
-  aim(a);
+  aim(angleAt(q.u));
   g.roll = Math.atan2(Math.sin(turn), Math.cos(turn));
   g.near = view.nearFor(Math.max(90, boxOf(it).w * 1.5));
   hint(false);
@@ -790,7 +839,7 @@ function look(sx, sy) {
   const cr = Math.cos(view.cam.roll), sr = Math.sin(view.cam.roll), dx = sx * cr - sy * sr, dy = sx * sr + sy * cr;
   const g = view.goal, n = clamp((g.near - 0.25) / 0.4, 0, 1), a = view.cam.at, tx = Math.cos(a), ty = Math.sin(a);
   const along = dx * tx + dy * ty, ox = dx - along * tx * n, oy = dy - along * ty * n;
-  if (n) g.at -= (n * along * view.scaleAt((a / 2 / Math.PI) * LEN, BAND / 2)) / R0;
+  if (n) { const u = fromAngle(a), p = wayAt(u); g.at -= (n * along * view.scaleAt(u, BAND / 2) * Math.max(0.3, Math.cos(turnAt(u) - a))) / Math.hypot(p.x, p.y); }
   g.yaw = clamp(g.yaw - ox * 0.0046, -1.15, 1.15);
   g.pitch = clamp(g.pitch + oy * 0.0046, -1.05, 1.05);
   view.wake();
@@ -812,10 +861,10 @@ function zoomTo(near, x, y) {
   x -= stage.offsetLeft; y -= stage.offsetTop;
   if (near > g.near && g.near < 0.35) {
     // go to the place on the ring the pointer is at, seen from the middle
-    const c = [0, 1, 2, 3].map((i) => view.project((i * LEN) / 4, BAND / 2)), mx = (c[0].x + c[1].x + c[2].x + c[3].x) / 4, my = (c[0].y + c[1].y + c[2].y + c[3].y) / 4;
+    const c = [3, 9].map((h) => view.project(hourAt(h), BAND / 2)), mx = (c[0].x + c[1].x) / 2, my = (c[0].y + c[1].y) / 2;
     let best = 0, d = Infinity;
     for (let i = 0; i < 120; i++) { const q = view.project((i * LEN) / 120, BAND / 2), ex = q.x - mx, ey = q.y - my, px = x - mx, py = y - my, m = -(ex * px + ey * py) / (Math.hypot(ex, ey) * (Math.hypot(px, py) || 1)); if (m < d) (d = m), (best = i); }
-    aim((best / 120) * 2 * Math.PI);
+    aim(angleAt((best * LEN) / 120));
   }
   if (near < 0.3) g.roll = 0;
   if (!near && home) { Object.assign(g, home); home = null; }
@@ -840,7 +889,7 @@ function frameItem() {
   root.classList.toggle("near", view.cam.near > 0.25);
   const it = placing ? null : selected(), show = !!it, going = show && !!act?.going;
   fields.forEach((g, h) => {
-    const on = placing?.fields.includes(h), u = (LEN * h) / 12, mid = on && view.project(u, BAND / 2, 0.4);
+    const on = placing?.fields.includes(h), u = hourAt(h), mid = on && view.project(u, BAND / 2, 0.4);
     g.style.display = on && mid.facing ? "" : "none";
     if (!on) return;
     const line = [-36, -18, 0, 18, 36].map((d) => { const p = view.project(u + d, BAND / 2, 0.4); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }).join("L");
@@ -849,7 +898,7 @@ function frameItem() {
     g.children[2].setAttribute("transform", `translate(${mid.x.toFixed(1)} ${mid.y.toFixed(1)})`);
   });
   hours.forEach((c, h) => {
-    const u = (LEN * h) / 12, p = going && view.project(u, BAND / 2, 0.4), on = going && it?.at !== h && Math.abs(wrapU(copyOf(it).u - u)) > boxOf(it).w / 2 + 4;
+    const u = hourAt(h), p = going && view.project(u, BAND / 2, 0.4), on = going && hasHour(h) && it?.at !== h && Math.abs(wrapU(copyOf(it).u - u)) > boxOf(it).w / 2 + 4;
     c.style.display = on && p.facing ? "" : "none";
     if (on) c.setAttribute("transform", `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
   });
@@ -863,7 +912,7 @@ function frameItem() {
   const mid = at(0, 0), put = (g, p) => { const d = Math.hypot(p.x - mid.x, p.y - mid.y) || 1, k = 1 + 9 / d; g.setAttribute("transform", `translate(${(mid.x + (p.x - mid.x) * k).toFixed(1)} ${(mid.y + (p.y - mid.y) * k).toFixed(1)})`); };
   put(grow, at(W, -H));
   words.style.transform = `translate(${(mid.x + stage.offsetLeft).toFixed(0)}px, ${(mid.y + stage.offsetTop).toFixed(0)}px)`;
-  const typing = document.activeElement === words, from = words.selectionStart, to = words.selectionEnd, l = lineOf(it), on = (x, y) => { const p = at(x + l.slant * y, y); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; };
+  const typing = document.activeElement === words, from = words.selectionStart, to = words.selectionEnd, l = lineOf(it), on = (x, y) => { const p = at(x, y); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; };
   marked.style.display = typing && to > from ? "" : "none";
   caret.style.display = typing && to === from ? "" : "none";
   if (!typing) return;
@@ -895,17 +944,17 @@ grow.addEventListener("pointerdown", (e) => {
 // ---------------------------------------------------------------- print
 let busy = false;
 function sheet() {
-  const box = $("sheet"), used = usedInks(art), r = [false, true].map((fine) => estimate(art, fine)), now = r[+ui.fine];
+  const box = $("sheet"), bare = partList().some(isEnd), used = usedInks(art), r = [false, true].map((fine) => estimate(art, fine)), now = r[+ui.fine];
   const go = el("button", { className: "go", textContent: "Download for Bambu Studio", onclick: () => save(go) });
   box.replaceChildren(
-    el("h2", { textContent: "12 parts, 2 plates" }),
-    el("p", { textContent: `${art.arms} parts with a seat for an arm, ${PARTS - art.arms} plain.` }),
-    el("p", { textContent: `The back of each part shows its place, as on a clock seen from the front. ${art.arms === 4 ? "12:30 goes just right of the top." : "12 goes to the top."} The arrow on ${art.arms === 4 ? "1:30 points to 2:30" : "1 points to 2"}.` }),
+    el("h2", { textContent: `${partList().length} parts, ${plates().length} plates` }),
+    el("p", { textContent: `Made for ${art.shape ? `the ${form().name.toLowerCase()} ring and ` : ""}${art.arms} cams${art.arms === 3 ? `, one arm at the ${PLACES.find((p) => p.id === art.place).at}` : ""}. The arms go on the parts ${legNames().join(", ").replace(/, ([^,]+)$/, " and $1")}.` }),
+    el("p", { textContent: `${bare ? "The" : "Every"} part${bare ? "s have their" : " has its"} number on the back. Seen from the back they run clockwise, like the hours of a clock${way.shape ? "" : art.arms === 4 ? ", with 12:30 just right of the top" : ", with 12 at the top"}. The triangle points to the next part.${bare ? " The two short end pieces have no number, each fits only at its own end." : ""}` }),
     el("p", { className: "ask", textContent: "Which nozzle do you print with?" }),
     el("div", { className: "nozzles" }, ...[["0.4 mm", "Standard"], ["0.2 mm", "Finer detail, very slow"]].map(([size, what], i) => el("button", { "aria-pressed": String(+ui.fine === i), onclick: () => { ui.fine = !!i; sheet(); } }, el("b", { textContent: size }), el("span", { textContent: `About ${Math.round(r[i].hours)} hours` }), el("small", { textContent: what })))),
     el("p", { textContent: used.length > 1 ? "Load the filaments in this order:" : "One filament is all you need." }),
     el("ol", { className: "ams" }, ...used.map((i, n) => { const li = el("li", {}, el("i"), String(n + 1)); li.style.setProperty("--c", art.colors[i]); return li; })),
-    el("p", { className: "cost", textContent: `About ${Math.round(now.hours)} hours for both plates, ${now.changes ? `${now.changes} color changes` : "no color changes"}.` }),
+    el("p", { className: "cost", textContent: `About ${Math.round(now.hours)} hours for all plates, ${now.changes ? `${now.changes} color changes` : "no color changes"}.` }),
     go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
   box.hidden = false;
   $("print").setAttribute("aria-expanded", "true");
@@ -917,8 +966,8 @@ async function save(button) {
   const fine = ui.fine;
   button.textContent = "Painting the parts…";
   try {
-    const bytes = await makeFile(art, parts, fine, (p) => button.style.setProperty("--p", p));
-    download(new Blob([bytes], { type: "model/3mf" }), `IT2 ring - ${PATTERNS.find((p) => p.id === art.pattern?.id)?.name || "my art"}${fine ? " - 0.2 nozzle" : ""}.3mf`);
+    const bytes = await makeFile(art, fine, (p) => button.style.setProperty("--p", p));
+    download(new Blob([bytes], { type: "model/3mf" }), `IT2 ring - ${PATTERNS.find((p) => p.id === art.pattern?.id)?.name || "my art"}${art.arms === 4 ? " - 4 cams" : ""}${art.shape ? ` - ${form().name.toLowerCase()}` : art.arms === 3 && layoutOf(art) !== "3" ? ` - arm at the ${PLACES.find((p) => p.id === art.place).at}` : ""}${fine ? " - 0.2 nozzle" : ""}.3mf`);
     say("Done. Open the file in Bambu Studio.");
   } catch (e) { console.error(e); say("The file could not be made. Please try again."); }
   busy = false;
@@ -953,7 +1002,8 @@ for (const b of document.querySelectorAll("[data-tool]")) b.addEventListener("cl
 $("undo").onclick = () => travel(past, future);
 $("redo").onclick = () => travel(future, past);
 $("dice").onclick = dice;
-for (const b of document.querySelectorAll("[data-arms]")) b.onclick = () => pickArms(+b.dataset.arms);
+for (const b of document.querySelectorAll("[data-arms]")) b.onclick = () => { const open = !$("places").hidden && innerWidth >= 1100; closePops(); pickArms(+b.dataset.arms, art.place, art.shape); if (open) openPlaces(); };
+$("layout").onclick = () => ($("places").hidden ? openPlaces() : closePops());
 $("explode").onclick = () => {
   const on = !view.goal.open;
   view.goal.open = on ? 1 : 0;
@@ -996,7 +1046,6 @@ addEventListener("keydown", (e) => {
 addEventListener("resize", () => { if (view) more(), room(); });
 window.visualViewport?.addEventListener("resize", () => view && room());
 
-let parts;
 async function start() {
   const base = new URL("../model/", import.meta.url);
   const restored = restore();
@@ -1005,13 +1054,12 @@ async function start() {
   forgetFonts();
   forgetFits();
   root.classList.toggle("night", ui.night);
-  setArms(art.arms);
-  parts = await loadParts(base);
-  view = await createView(stage, parts, base);
+  setArms(layoutOf(art));
+  view = await createView(stage, base);
   view.setNight(ui.night, true);
   if (!restored) { art = dressed(art, "pro"); saved = snapshot(); }
   view.onFrame(frameItem);
-  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.studio = { view, parts, get art() { return art; } };
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.studio = { view, get art() { return art; } };
   Object.assign(view.cam.room, { top: 62, bottom: 170 });
   syncArms();
   spools();

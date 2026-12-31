@@ -1,27 +1,44 @@
-// Writes the Bambu Studio / OrcaSlicer project: the 12 painted parts on two plates, front face down,
+// Writes the Bambu Studio / OrcaSlicer project: the painted parts on two plates (three with the long flat top), front face down,
 // with the print settings of the ring and one filament per color.
 
 import { zipSync, strToU8 } from "../vendor/fflate.module.js";
 
-import { ARMS, arms } from "./ring.js";
+import { nameOf, flip, kindOf, partList, isEnd, isLeg } from "./ring.js";
 
 const BED = 256, STEP = BED * 1.2;
-// Six parts per plate, stacked like bowls; the room behind them is for the prime tower.
-export const PLATES = [[0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11]];
 const PITCH = 29.2, FRONT = 5;      // mm from part to part / from the front edge of the bed
+const HIGH = 36.8, GAP = 4.5;       // front to back of a normal part, and free room between two parts
+// Up to six parts per plate, by the numbers on their backs, stacked like bowls; the room behind them is for the prime
+// tower. A short end piece or a flat top of the ring for four cams goes last, behind the round ones. The flat top for
+// three cams is too long for that: both halves lie across a plate of their own.
+export function plates() {
+  const all = partList().map(flip).sort((a, b) => a - b), odd = all.filter((n) => /^(end|flat)/.test(kindOf(flip(n)))), round = all.filter((n) => !odd.includes(n)), half = Math.ceil(round.length / 2);
+  const own = odd.length && kindOf(flip(odd[0])).startsWith("flat3"), [a, b] = [round.slice(0, half), round.slice(half)];
+  return own ? [a, b, odd] : [[...a, ...odd.slice(0, 1)], [...b, ...odd.slice(1)]];
+}
 const TOWER = [205, 199], TOWER_FINE = [194, 196]; // prime tower, front left corner; with a 0.2 mm nozzle it is up to 54 mm wide
-export const placeOf = (k) => {
-  const p = PLATES.findIndex((l) => l.includes(k)), i = PLATES[p].indexOf(k);
-  return { plate: p, x: BED / 2 - 0.4 + p * STEP, y: FRONT + i * PITCH };
+// n: number of the part; turn: around its middle, in degrees; x, y: where x = 0 and the front edge of its mesh go
+const placeOf = (list, n) => {
+  const p = list.findIndex((l) => l.includes(n)), i = list[p].indexOf(n), kind = kindOf(flip(n)), x = BED / 2 - 0.4 + (p % 2) * STEP, y = -Math.floor(p / 2) * STEP;
+  if (kind.startsWith("flat3")) { const o = (i ? 17.8 : -17.8) - 15, c = Math.SQRT1_2; return { plate: p, x: BED / 2 + (p % 2) * STEP + o * c, y: y + BED / 2 + o * c, turn: -45 }; }
+  if (/^(end|flat)/.test(kind)) return { plate: p, x, y: y + FRONT + (i - 1) * PITCH + HIGH + GAP - ({ flat4r: 5, flat4l: 2.2 }[kind] || 0) };
+  return { plate: p, x, y: y + FRONT + i * PITCH };
 };
-const clock = (k) => (ARMS[arms].turn ? `${String(k || 12).padStart(2, "0")}:30` : `${String(k || 12).padStart(2, "0")} o'clock`);
-export const partName = (k, leg) => clock(k) + (leg ? " (camera arm)" : "");
+export function partName(n) {
+  const k = flip(n), near = [n + 1, n - 1].find((m) => kindOf(flip(m)) && !isEnd(flip(m)));
+  return isEnd(k) ? `End piece beside ${nameOf(near)}` : `Part ${nameOf(n)}${isLeg(k) ? " (camera arm)" : ""}`;
+}
+const plateName = (list) => {
+  const l = list.filter((n) => !isEnd(flip(n))).sort((a, b) => a - b);
+  return kindOf(flip(l[0])).startsWith("flat3") ? `Flat top, parts ${nameOf(l[0])} and ${nameOf(l[1])}` : `Parts ${nameOf(l[0])} to ${nameOf(l.at(-1))}${l.length < list.length ? " and an end piece" : ""}`;
+};
 
+const turned = (deg) => { const c = num(Math.cos((deg * Math.PI) / 180)), s = Math.sin((deg * Math.PI) / 180); return `${c} ${num(s)} 0 ${num(-s)} ${c} 0 0 0 1`; };
 const num = (x) => String(Math.round(x * 1e5) / 1e5).replace(/^-0$/, "0");
 const RELS = `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
 const TYPES = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>`;
 
-function settingsFor(tpl, colors, fine) {
+function settingsFor(tpl, colors, fine, count) {
   const n = colors.length, s = structuredClone(fine ? { ...tpl.settings, ...tpl.fine } : tpl.settings);
   for (const k of tpl.perFilament) s[k] = Array.from({ length: n }, () => s[k]).flat();
   s.filament_colour = colors.map((c) => c.toUpperCase());
@@ -34,8 +51,8 @@ function settingsFor(tpl, colors, fine) {
   });
   s.flush_volumes_vector = Array(2 * n).fill("140");
   s.enable_prime_tower = n > 1 ? "1" : "0";
-  s.wipe_tower_x = PLATES.map(() => String((fine ? TOWER_FINE : TOWER)[0]));
-  s.wipe_tower_y = PLATES.map(() => String((fine ? TOWER_FINE : TOWER)[1]));
+  s.wipe_tower_x = Array.from({ length: count }, () => String((fine ? TOWER_FINE : TOWER)[0]));
+  s.wipe_tower_y = Array.from({ length: count }, () => String((fine ? TOWER_FINE : TOWER)[1]));
   return s;
 }
 // mm3 to purge when changing from one color to another: dark to light needs much more than light to dark.
@@ -45,14 +62,14 @@ function flush(from, to) {
   return Math.round(b > a ? 200 + 420 * (b - a) : 160 + 60 * (a - b));
 }
 
-// fine: for a 0.2 mm nozzle. parts: 12 x {mesh: {pos, tri}, codes: string[], leg}, in clock order from 12 o'clock.
+// fine: for a 0.2 mm nozzle. parts: {mesh: {pos, tri}, codes: string[], n: number}, in the order of the numbers on the back.
 export function build3mf(parts, colors, tpl, fine = false, title = "IT2 ring") {
   const files = [], add = (s) => files.push(strToU8(s));
   add(`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-${tpl.settings.version}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">${title}</metadata><resources>`);
   let items = "", objects = "";
-  const inst = PLATES.map(() => "");
-  parts.forEach(({ mesh, codes, leg }, k) => {
-    const id = k + 1, at = placeOf(k), name = partName(k, leg).replace("'", "&apos;");
+  const list = plates(), inst = list.map(() => "");
+  parts.forEach(({ mesh, codes, n }, k) => {
+    const id = k + 1, at = placeOf(list, n), name = partName(n);
     let lo = Infinity, out = [];
     const flushOut = () => (add(out.join("")), (out = []));
     for (let i = 1; i < mesh.pos.length; i += 3) lo = Math.min(lo, mesh.pos[i]);
@@ -65,19 +82,19 @@ export function build3mf(parts, colors, tpl, fine = false, title = "IT2 ring") {
     }
     out.push("</triangles></mesh></object>");
     flushOut();
-    items += `<item objectid="${id}" transform="1 0 0 0 1 0 0 0 1 ${num(at.x)} ${num(at.y)} 0" printable="1"/>`;
+    items += `<item objectid="${id}" transform="${at.turn ? turned(at.turn) : "1 0 0 0 1 0 0 0 1"} ${num(at.x)} ${num(at.y)} 0" printable="1"/>`;
     objects += `<object id="${id}"><metadata key="name" value="${name}"/><metadata key="extruder" value="1"/></object>`;
     inst[at.plate] += `<model_instance><metadata key="object_id" value="${id}"/><metadata key="instance_id" value="0"/><metadata key="identify_id" value="${100 + 11 * id}"/></model_instance>`;
   });
   add(`</resources><build>${items}</build></model>`);
   const model = new Uint8Array(files.reduce((s, f) => s + f.length, 0));
   files.reduce((o, f) => (model.set(f, o), o + f.length), 0);
-  const plates = PLATES.map((l, i) => `<plate><metadata key="plater_id" value="${i + 1}"/><metadata key="plater_name" value="${clock(l[0]).replace(" o'clock", "")} to ${clock(l.at(-1)).replace("'", "&apos;")}"/><metadata key="locked" value="false"/>${inst[i]}</plate>`).join("");
+  const plateXml = list.map((l, i) => `<plate><metadata key="plater_id" value="${i + 1}"/><metadata key="plater_name" value="${plateName(l)}"/><metadata key="locked" value="false"/>${inst[i]}</plate>`).join("");
   return zipSync({
     "[Content_Types].xml": strToU8(TYPES),
     "_rels/.rels": strToU8(RELS),
     "3D/3dmodel.model": model,
-    "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${objects}${plates}</config>`),
-    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine), null, 1)),
+    "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${objects}${plateXml}</config>`),
+    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine, list.length), null, 1)),
   }, { level: 6 });
 }

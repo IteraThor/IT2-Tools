@@ -17,6 +17,7 @@
   <h1><a href="../" title="All tools"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/></svg>IT2 Tools</a><span>Ring Studio</span></h1>
   <div class="bar arms" role="group" aria-label="Number of cameras">
     <span>Cams</span><button data-arms="3" aria-label="3 cams">3</button><button data-arms="4" aria-label="4 cams">4</button>
+    <button id="layout" aria-expanded="false" aria-controls="places" title="Where the arms stand"><svg></svg><span>Layout</span></button>
     <i></i><button id="explode" aria-pressed="false" title="Take the ring apart to see its parts">Explode</button>
   </div>
   <div class="acts">
@@ -31,6 +32,7 @@
 </header>
 
 <section id="sheet" class="pop" hidden aria-label="Print it"></section>
+<section id="places" class="pop" hidden aria-label="Where the arms stand"></section>
 <section id="picker" class="pop" hidden aria-label="Filament color"></section>
 <section id="spot" class="pop" hidden aria-label="Position"></section>
 <section id="fonts" class="pop" hidden aria-label="Font"></section>
