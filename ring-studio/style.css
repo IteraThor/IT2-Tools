@@ -334,7 +334,6 @@ header .bar { height: 44px; }
 .do { padding: 0; list-style: none; counter-reset: n; display: grid; gap: 10px; }
 .do li { position: relative; padding-left: 34px; }
 .do li::before { counter-increment: n; content: counter(n); position: absolute; left: 0; top: -1px; width: 23px; height: 23px; display: grid; place-items: center; border-radius: 50%; background: var(--on); color: var(--bar); font-size: 13px; font-weight: 700; }
-.menu small { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--soft); }
 .blocks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .blocks svg { width: 100%; stroke: none; border-radius: 7px; box-shadow: 0 0 0 1px var(--line); }
 .blocks button { padding: 5px; border-radius: 12px; }
@@ -358,6 +357,7 @@ header .bar { height: 44px; }
 #guidebox details { margin: 0; border-bottom: 1px solid var(--line); }
 #guidebox summary { padding: 12px 0; font-weight: 700; cursor: pointer; }
 #guidebox details p { padding: 0 0 14px 16px; }
+#guidebox details .go { margin: 0 0 16px; }
 @media (max-width: 930px) { #sheet, #guidebox { top: 116px; max-height: calc(100dvh - 128px); } }
 .bare #hide .slash { display: none; }
 header h1, .arms, .kinds, .acts > *, #low, #over { transition: opacity .3s, visibility .3s, background .5s, color .5s; }

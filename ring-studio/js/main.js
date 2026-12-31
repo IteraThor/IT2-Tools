@@ -1052,14 +1052,15 @@ grow.addEventListener("pointerdown", (e) => {
 
 // ---------------------------------------------------------------- print
 let busy = false;
-// the first layer is the front of the ring: the way to the guide, or the result of its test
+// the first layer is the front of the ring: the way to the guide, or the result of its flow test
 function firstNote(fine) {
-  const f = firstLayer(fine);
-  return el("button", { className: "first", onclick: () => openGuide(f ? "pick" : "") }, el("b", { textContent: f ? `First layer ${f.toFixed(2)}` : "Get a clean front" }), el("span", { textContent: f ? "From your test, already in the file" : "Print one small test first" }));
+  const f = firstLayer(fine, !!art.wled);
+  return el("button", { className: "first", onclick: () => openGuide(f ? "pick" : "") }, el("b", { textContent: f ? `First layer ${f.toFixed(2)}` : "Tips for a clean front" }), el("span", { textContent: f ? "From your test, already in the file" : "Before you print, and what helps against gaps" }));
 }
 const guide = createGuide($("guidebox"), {
   colors: () => usedInks(art).map((i) => art.colors[i]),
   fine: () => ui.fine && !art.wled,
+  wled: () => !!art.wled,
   setFine: () => (art.wled ? null : (f) => (ui.fine = f)),
   download: (blob, name) => download(blob, name),
   print: () => { closePops("sheet"); sheet(); },

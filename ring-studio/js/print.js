@@ -103,7 +103,7 @@ async function makeWled(art, progress) {
     progress?.(out.length / (all.length + 1));
   }
   await new Promise((r) => setTimeout(r));
-  const bytes = buildWled(out, { leg: parts.bleg, plain: parts.bplain }, [...used.map((i) => art.colors[i]), CLEAR], template, firstLayer(false));
+  const bytes = buildWled(out, { leg: parts.bleg, plain: parts.bplain }, [...used.map((i) => art.colors[i]), CLEAR], template, firstLayer(false, true));
   progress?.(1);
   return bytes;
 }
