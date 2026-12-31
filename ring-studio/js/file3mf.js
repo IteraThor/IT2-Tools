@@ -3,7 +3,7 @@
 
 import { zipSync, strToU8 } from "../vendor/fflate.module.js";
 
-import { nameOf, flip, kindOf, partList, isEnd, isLeg } from "./ring.js";
+import { fileName, flip, kindOf, partList, isEnd, isLeg } from "./ring.js";
 
 const BED = 256, STEP = BED * 1.2;
 const PITCH = 29.2, FRONT = 5;      // mm from part to part / from the front edge of the bed
@@ -26,11 +26,11 @@ const placeOf = (list, n) => {
 };
 export function partName(n) {
   const k = flip(n), near = [n + 1, n - 1].find((m) => kindOf(flip(m)) && !isEnd(flip(m)));
-  return isEnd(k) ? `End piece beside ${nameOf(near)}` : `Part ${nameOf(n)}${isLeg(k) ? " (camera arm)" : ""}`;
+  return isEnd(k) ? `End piece beside ${fileName(near)}` : `Part ${fileName(n)}${isLeg(k) ? " (camera arm)" : ""}`;
 }
 const plateName = (list) => {
   const l = list.filter((n) => !isEnd(flip(n))).sort((a, b) => a - b);
-  return kindOf(flip(l[0])).startsWith("flat3") ? `Flat top, parts ${nameOf(l[0])} and ${nameOf(l[1])}` : `Parts ${nameOf(l[0])} to ${nameOf(l.at(-1))}${l.length < list.length ? " and an end piece" : ""}`;
+  return kindOf(flip(l[0])).startsWith("flat3") ? `Flat top, parts ${fileName(l[0])} and ${fileName(l[1])}` : `Parts ${fileName(l[0])} to ${fileName(l.at(-1))}${l.length < list.length ? " and an end piece" : ""}`;
 };
 
 const turned = (deg) => { const c = num(Math.cos((deg * Math.PI) / 180)), s = Math.sin((deg * Math.PI) / 180); return `${c} ${num(s)} 0 ${num(-s)} ${c} 0 0 0 1`; };

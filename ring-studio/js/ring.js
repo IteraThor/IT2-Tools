@@ -186,6 +186,7 @@ export function fromBed(k, bx, by) {
 // The flat and open rings keep these numbers, some of them are just not there.
 export const flip = (n) => (2 * PARTS - n - (ARMS[arms].turn ? 1 : 0)) % PARTS; // n to k and k to n
 export const nameOf = (n) => `${n || 12}${ARMS[arms].turn ? ":30" : ""}`;
+export const fileName = (n) => nameOf(n).replace(":", "."); // for names in the print file: Bambu Studio refuses <>:/\|?*"
 export const legNames = () => ARMS[arms].legs.map(flip).map((n) => n || 12).sort((a, b) => a - b).map(nameOf);
 // the dot tells 6 from 9, the triangle points to the next higher number; the short end pieces fit only in one place
 export const engraved = (n) => {
