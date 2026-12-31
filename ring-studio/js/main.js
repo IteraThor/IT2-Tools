@@ -23,7 +23,7 @@ const root = document.documentElement;
 
 // ---------------------------------------------------------------- what is on the ring
 // own = the person chose the colors; font = one font for all words; gone = hours without a word
-// wled = the WLED ring; line = its light runs on behind the words; glow = color of the light in the picture; front, side = false: no light at the front or the outside;
+// wled = the WLED ring; line = its light runs on behind the words; glow = color of the light in the picture (none = aurora, drifting colors); front, side = false: no light at the front or the outside;
 // back = what the normal ring had and the WLED ring cannot have, for the way back; wide = the design that waits until the front light is off again
 let art = { arms: 3, colors: [...PALETTES[0]], own: false, pattern: null, items: [] };
 const ui = { tool: "pattern", color: 1, sel: null, copy: 0, night: false, fine: false };
@@ -155,7 +155,7 @@ function repaint(parts) {
     todo.clear();
     patternDirty = false;
     view.setBody(shown().colors[0]);
-    if (way.wled) { view.setClosed(closedLine(shown())); view.setGlow(glowNow(), sideOn()); }
+    if (way.wled) { view.setClosed(closedLine(shown())); view.setGlow(art.glow || null, sideOn()); }
     view.setArms(art.armColor || shown().colors[0]); // like the ring, until somebody picks a color for them
   });
 }
@@ -178,8 +178,9 @@ async function syncArms() {
   repaintAll();
 }
 // ---- normal or WLED
-const GLOWS = [["Warm white", "#FFC98A"], ["White", "#F4F6FF"], ["Red", "#FF2A1E"], ["Orange", "#FF7A14"], ["Yellow", "#FFC814"], ["Green", "#1EE650"], ["Cyan", "#14D2F0"], ["Blue", "#2850FF"], ["Purple", "#8C32FF"], ["Pink", "#FF32A0"]];
-const glowNow = () => art.glow || "#14D2F0";
+const GLOWS = [["Aurora", null], ["Warm white", "#FFC98A"], ["White", "#F4F6FF"], ["Red", "#FF2A1E"], ["Orange", "#FF7A14"], ["Yellow", "#FFC814"], ["Green", "#1EE650"], ["Cyan", "#14D2F0"], ["Blue", "#2850FF"], ["Purple", "#8C32FF"], ["Pink", "#FF32A0"]];
+const AURORA = ["#28EE94", "#1ABCEE", "#A63FF3", "#EE46B4", "#28EE94"]; // the colors of glowAt() in view.js, for the small pictures
+const auroraAt = (f) => { const x = (((f % 1) + 1) % 1) * 4, i = Math.floor(x), h = (k, c) => parseInt(AURORA[k].slice(1 + 2 * c, 3 + 2 * c), 16); return `rgb(${[0, 1, 2].map((c) => Math.round(h(i, c) + (h(i + 1, c) - h(i, c)) * (x - i))).join()})`; };
 const kinds = () => { for (const b of document.querySelectorAll("[data-kind]")) b.setAttribute("aria-pressed", String((b.dataset.kind === "wled") === !!art.wled)); };
 async function pickKind(on) {
   if (!!art.wled === on) return;
@@ -304,7 +305,7 @@ function spools() {
     title: names[i], "aria-label": `${names[i]}, ${c}`, "aria-pressed": String(ui.color === i && selected()?.type === "text"),
     innerHTML: `<svg viewBox="0 0 40 40"><circle class="on" cx="20" cy="20" r="21.5"/><circle cx="20" cy="20" r="17.5" fill="${c}" stroke="none"/>${[16, 14.4, 12.8, 11.2, 9.6].map((r) => `<circle class="wind" cx="20" cy="20" r="${r}"/>`).join("")}<circle class="edge" cx="20" cy="20" r="17.5"/><circle class="hub" cx="20" cy="20" r="6.5"/><path d="M20 20V15.5M20 20l3.9 2.2M20 20l-3.9 2.2" stroke-width="1.6"/></svg>`,
     onclick: (e) => tapSpool(i, e.currentTarget),
-  })), ...(art.wled ? [el("button", { className: "glow", title: "Light", "aria-label": `Light, ${[frontOn() && "front", sideOn() && "outside"].filter(Boolean).join(" and ")}, ${glowNow()}`, innerHTML: `<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="12" fill="none" stroke="${frontOn() ? glowNow() : "#8a8d90"}" stroke-width="${frontOn() ? 5 : 2}"/>${sideOn() ? `<circle cx="20" cy="20" r="17.5" fill="none" stroke="${glowNow()}" stroke-width="4" opacity=".35"/>` : ""}</svg>`, onclick: openGlow })] : []));
+  })), ...(art.wled ? [el("button", { className: "glow", title: "Light", "aria-label": `Light, ${[frontOn() && "front", sideOn() && "outside"].filter(Boolean).join(" and ")}, ${art.glow || "aurora"}`, innerHTML: `<svg viewBox="0 0 40 40">${art.glow ? "" : `<linearGradient id="aurora" x2="1" y2="1">${AURORA.slice(0, 4).map((c, i) => `<stop offset="${0.12 + i * 0.25}" stop-color="${c}"/>`).join("")}</linearGradient>`}<circle cx="20" cy="20" r="12" fill="none" stroke="${frontOn() ? art.glow || "url(#aurora)" : "#8a8d90"}" stroke-width="${frontOn() ? 5 : 2}"/>${sideOn() ? `<circle cx="20" cy="20" r="17.5" fill="none" stroke="${art.glow || "url(#aurora)"}" stroke-width="4" opacity=".35"/>` : ""}</svg>`, onclick: openGlow })] : []));
   theme();
 }
 function tapSpool(i) {
@@ -366,12 +367,12 @@ function showLight(name) {
 }
 function openGlow() {
   closePops("picker");
-  const box = $("picker"), set = (c) => { art.glow = c; repaintAll(); chips(); spools(); commit(); openGlow(); };
+  const box = $("picker"), set = (c) => { if (c) art.glow = c; else delete art.glow; repaintAll(); chips(); spools(); commit(); openGlow(); };
   const where = (label, on, name) => el("button", { className: "same", "aria-pressed": String(on), onclick: () => setLight(name, !on) }, el("span", { textContent: label }), el("i"));
   box.replaceChildren(el("p", {}, el("b", { textContent: "Light" })),
     where("Front", frontOn(), "front"), where("Outside, on the wall", sideOn(), "side"),
     el("p", { className: "sub" }, el("b", { textContent: "Color" }), el("span", { textContent: "Preview, you set it in WLED" })),
-    el("div", { className: "colors lights" }, ...GLOWS.map(([n, c]) => el("button", { title: n, "aria-label": n, "aria-pressed": String(c === glowNow()), style: `background:${c}`, onclick: () => set(c) }))));
+    el("div", { className: "colors lights" }, ...GLOWS.map(([n, c]) => el("button", { title: n, "aria-label": n, "aria-pressed": String(c === (art.glow || null)), style: `background:${c || `conic-gradient(${AURORA.join()})`}`, onclick: () => set(c) }))));
   box.hidden = false;
   const b = $("spools").lastChild.getBoundingClientRect(), w = box.offsetWidth;
   box.style.left = `${clamp(b.left + b.width / 2 - w / 2, 12, innerWidth - w - 12)}px`;
@@ -579,7 +580,7 @@ function chips() {
       flat.setTransform(px, 0, 0, -px, 112 - mid * px, 72 + (FLAT_V0 - 2.5) * px);
       drawPattern(flat, a, a.colors, mid + u0, mid - u0);
       if (d?.quiet) drawItems(flat, a, a.colors, mid + u0, mid - u0);
-      if (art.wled) { const shut = closedLine(a); flat.fillStyle = glowNow(); for (let x = 0; x < 224; x++) { const u = mid + u0 + (x + 0.5) / px; if (!isClosed(shut, ((u % LEN) + LEN) % LEN)) flat.fillRect(u - 0.5 / px - 0.02, artTop(), 1 / px + 0.04, 3); } }
+      if (art.wled) { const shut = closedLine(a); for (let x = 0; x < 224; x++) { flat.fillStyle = art.glow || auroraAt(x / 300 + 0.05); const u = mid + u0 + (x + 0.5) / px; if (!isClosed(shut, ((u % LEN) + LEN) % LEN)) flat.fillRect(u - 0.5 / px - 0.02, artTop(), 1 / px + 0.04, 3); } }
       flat.setTransform(1, 0, 0, 1, 0, 0);
       const g = flat.createLinearGradient(0, 0, 0, 72);
       for (const [t, c] of [[0, "rgba(0,0,0,.1)"], [0.1, "rgba(255,255,255,.3)"], [0.28, "rgba(255,255,255,.07)"], [0.72, "rgba(0,0,0,.02)"], [1, "rgba(0,0,0,.5)"]]) g.addColorStop(t, c);

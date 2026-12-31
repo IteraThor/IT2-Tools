@@ -12,10 +12,19 @@ const FRONT_Z = 181;                // front face of the ring above the baseplat
 const day = { room: 0.86, led: 0.42, art: 1.12 }, night = { room: 0.022, led: 1.1, art: 0.48 };
 
 const COMMON = /* glsl */ `
-  uniform float uRoom, uLed, uArt, uOpen, uSide; uniform vec3 uLight;
+  uniform float uRoom, uLed, uArt, uOpen, uSide, uAurora, uTime; uniform vec3 uLight;
   const vec3 LEDTINT = vec3(1.0, 0.965, 0.90);
   vec3 ringLight(vec3 room, vec3 led) { return room * uArt + led * LEDTINT * uLed; }
   vec3 unpackLight(vec3 room, vec3 led) { return room * uRoom + led * LEDTINT * uLed; }
+  // light of the WLED ring at an angle (clockwise from the top): one color, or northern lights that drift slowly
+  vec3 glowAt(float a) {
+    if (uAurora < 0.5) return uLight;
+    float w = 0.5 + 0.5 * sin(a * 2.0 - uTime * 0.31 + 1.1 * sin(a + uTime * 0.17)), p = 0.5 + 0.5 * sin(a + uTime * 0.23 + 0.9 * sin(a * 2.0 - uTime * 0.13) + 2.0);
+    vec3 c = mix(vec3(0.02, 0.85, 0.30), vec3(0.01, 0.50, 0.85), smoothstep(0.15, 0.75, w));
+    c = mix(c, vec3(0.38, 0.05, 0.90), smoothstep(0.5, 0.95, p));
+    c = mix(c, vec3(0.85, 0.06, 0.45), 0.7 * smoothstep(0.75, 1.0, p * w + 0.12));
+    return c * (0.82 + 0.18 * sin(a * 5.0 + uTime * 0.47 + 2.0 * sin(a * 3.0 - uTime * 0.29)));
+  }
 `;
 
 export async function createView(canvas, base) {
@@ -38,7 +47,7 @@ export async function createView(canvas, base) {
   const camera = new THREE.PerspectiveCamera(26, 1, 20, 24000);
   const U = { uRoom: { value: day.room }, uLed: { value: day.led }, uArt: { value: day.art }, uOpen: { value: 0 },
     // WLED ring: color of its light, and where the line in the front is closed (middle and half the length, mm; -1 = nothing)
-    uLight: { value: new THREE.Color(0, 0, 0) }, uSide: { value: 1 }, uShut: { value: Array.from({ length: MOST }, () => new THREE.Vector2(0, -1)) } };
+    uLight: { value: new THREE.Color(0, 0, 0) }, uAurora: { value: 0 }, uTime: { value: 0 }, uSide: { value: 1 }, uShut: { value: Array.from({ length: MOST }, () => new THREE.Vector2(0, -1)) } };
 
   // --- what the surfaces reflect: the same window and strip light as in the traced scene
   {
@@ -151,7 +160,10 @@ export async function createView(canvas, base) {
         normal = normalize(normal + mat3(viewMatrix) * vec3(a - b, a - c, 0.0) * k * 5.0); }`,
       light: "vec2 q = vP.xy / vec2(3200.0, 2400.0) + 0.5; vec2 far = max(abs(q - 0.5) - 0.5, 0.0); baked = unpackLight(texture2D(tRoom, q).rgb, texture2D(tLed, q).rgb * exp(-8.0 * length(far))) * exp(-1.2 * length(far));" + (!wled ? "" : `
         // light of the clear band outside, worked out here as a long lamp 189 mm in front of the wall (not traced: no shadows)
-        float x = max(length(vP.xy) - 366.0, 0.0), lamp = 2.598 * x * 189.0 * 189.0 / pow(x * x + 189.0 * 189.0, 1.5); baked += uLight * uSide * lamp * 0.55;`) + " baked *= 1.0 + dot(normal - normalize(vNormal), vec3(-0.6, 0.7, 0.0)) * 1.2;",
+        float x = max(length(vP.xy) - 366.0, 0.0), lamp = 2.598 * x * 189.0 * 189.0 / pow(x * x + 189.0 * 189.0, 1.5);
+        // the farther from the ring, the more of it shines there: colors run into each other
+        float wa = atan(vP.x, vP.y), ws = 0.1 + 0.3 * min(1.0, x / 700.0);
+        baked += (glowAt(wa) * 0.3 + (glowAt(wa - ws) + glowAt(wa + ws)) * 0.22 + (glowAt(wa - 2.0 * ws) + glowAt(wa + 2.0 * ws)) * 0.13) * uSide * lamp * 0.55;`) + " baked *= 1.0 + dot(normal - normalize(vNormal), vec3(-0.6, 0.7, 0.0)) * 1.2;",
       spec: "0.0",
     });
     const m = new THREE.Mesh(g, mat);
@@ -341,7 +353,7 @@ export async function createView(canvas, base) {
         const float R0 = ${R0.toFixed(4)}, BAND = ${BAND.toFixed(5)}, CV = ${CURVE.toFixed(5)}, FLAT = ${FLAT.toFixed(4)}, PAD = ${TEX_PAD.toFixed(2)};
         float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
         float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        ${wled ? `uniform vec2 uShut[${MOST}]; uniform float uMid; float clearAt = 0.0;` : ""}
+        ${wled ? `uniform vec2 uShut[${MOST}]; uniform float uMid; float clearAt = 0.0; vec3 glowC = vec3(0.0);` : ""}
         float grain(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
         // place on the front: x = v, y = 1 on the front / 0 elsewhere; nrz = normal in (outward, towards the bed)
         void place(float r, float z, out float v, out bool front, out vec2 nrz) {
@@ -361,13 +373,13 @@ export async function createView(canvas, base) {
         vec3 paintC = texture2D(tPaint, puv).rgb;
         ${special ? "if (cap > 0.5 && vP.z > 0.03) paintC = bodyC;" : ""}
         diffuseColor.rgb = front ? paintC : bodyC;
-        ${!wled || back ? "" : `{             // the light: a line in the front, closed behind words, and the band around the outside
+        ${!wled || back ? "" : `{ glowC = glowAt((uu + uMid) / R0); // the light: a line in the front, closed behind words, and the band around the outside
           float wr = fwidth(rr) + 1e-4, wu = fwidth(uu) + 1e-4;
           if (front && vP.z < 0.03) {
             clearAt = smoothstep(${LINE_IN.toFixed(1)} - wr * 0.5, ${LINE_IN.toFixed(1)} + wr * 0.5, rr) * (1.0 - smoothstep(${LINE_OUT.toFixed(1)} - wr * 0.5, ${LINE_OUT.toFixed(1)} + wr * 0.5, rr));
             for (int i = 0; i < ${MOST}; i++) if (uShut[i].y > 0.0) clearAt *= smoothstep(uShut[i].y - wu * 0.5, uShut[i].y + wu * 0.5, abs(mod(uu + uMid - uShut[i].x + ${(LEN / 2).toFixed(4)}, ${LEN.toFixed(4)}) - ${(LEN / 2).toFixed(4)}));
           } else if (rr > 365.5 && vP.z > 11.4 && vP.z < 16.4) clearAt = uSide;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5) * (1.0 - 0.85 * min(1.0, max(uLight.r, max(uLight.g, uLight.b)))), clearAt);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5) * (1.0 - 0.85 * min(1.0, max(glowC.r, max(glowC.g, glowC.b)))), clearAt);
         }`}
         // seam between two parts
         // (the joints are cut a trace off the radius, measured with tools/seam.py)
@@ -410,7 +422,7 @@ export async function createView(canvas, base) {
         else baked = vec3(0.12) * uArt + LEDTINT * uLed * 0.08;
         // the ends of two parts stand 0.06 mm apart: no light gets in there
         if (!front && (uu < 0.0 ? uSeam.x : uSeam.y) > 0.5 && abs(abs(uu) - uHalf) < 0.6 && abs(dot(face.xy, rad)) < 0.3 && abs(face.z) < 0.3) baked *= mix(0.05, 1.0, uOpen);`,
-      emit: !wled || back ? "" : "totalEmissiveRadiance += uLight * clearAt * 1.15;",
+      emit: !wled || back ? "" : "totalEmissiveRadiance += glowC * clearAt * 1.15;",
     });
   };
   {
@@ -616,7 +628,7 @@ export async function createView(canvas, base) {
     camera.updateMatrixWorld();
   };
 
-  let lamp = { ...day }, lampGoal = day, dirty = true, last = 0, raf = 0;
+  let lamp = { ...day }, lampGoal = day, dirty = true, last = 0, raf = 0, idle = 0;
   const listeners = [];
   const wake = () => {
     dirty = true;
@@ -625,6 +637,7 @@ export async function createView(canvas, base) {
   const frame = (t) => {
     raf = 0;
     const dt = Math.min(0.05, (t - last) / 1000 || 0.016), k = calm.matches ? 1 : 1 - Math.exp(-dt * 11);
+    const since = Math.min(0.3, (t - last) / 1000 || 0);
     last = t;
     let moving = false;
     const step = (o, g, key, eps, f = k) => {
@@ -635,6 +648,8 @@ export async function createView(canvas, base) {
     for (const [key, eps] of [["at", 1e-4], ["near", 1e-4], ["yaw", 1e-4], ["pitch", 1e-4], ["roll", 1e-4]]) step(cam, goal, key, eps);
     step(cam, goal, "open", 1e-3, k * 0.6);
     U.uOpen.value = cam.open;
+    const drift = way.wled && U.uAurora.value && !calm.matches;
+    if (drift) U.uTime.value += since * 1.4; // by the clock, so a slow computer shows the same speed
     if (trip) {
       moving = true;
       if (trip.hold) trip.hold--;    // the first pictures take longer: the clock starts after them
@@ -654,6 +669,7 @@ export async function createView(canvas, base) {
     for (const f of listeners) f();
     dirty = moving;
     if (moving) raf = requestAnimationFrame(frame);
+    else if (drift) idle ||= setTimeout(() => { idle = 0; wake(); }, 25); // nothing else moves: about 30 pictures a second are enough
   };
   const resize = () => {
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -679,8 +695,8 @@ export async function createView(canvas, base) {
     onFrame: (f) => listeners.push(f),
     setBody: (hex) => (bodyColor.value.set(hex), wake()),
     setArms: (hex) => (armColor.value.set(hex), wake()),
-    // light of the WLED ring: a color, and whether it shines outwards too
-    setGlow: (hex, side) => { U.uLight.value.set(hex); U.uSide.value = side ? 1 : 0; wake(); },
+    // light of the WLED ring: a color (null = aurora), and whether it shines outwards too
+    setGlow: (hex, side) => { U.uAurora.value = hex ? 0 : 1; if (hex) U.uLight.value.set(hex); U.uSide.value = side ? 1 : 0; wake(); },
     setClosed: (list) => { U.uShut.value.forEach((v, i) => (list[i] ? v.set((list[i][0] + list[i][1]) / 2, (list[i][1] - list[i][0]) / 2 + (list[i][1] - list[i][0] >= LEN ? 5 : 0)) : v.set(0, -1))); wake(); },
     glowArms: (on) => { if (armGlow.value !== +on) { armGlow.value = +on; wake(); } },
     setNight: (on, now = false) => {
