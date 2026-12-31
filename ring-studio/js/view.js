@@ -649,7 +649,7 @@ export async function createView(canvas, base) {
     step(cam, goal, "open", 1e-3, k * 0.6);
     U.uOpen.value = cam.open;
     const drift = way.wled && U.uAurora.value && !calm.matches;
-    if (drift) U.uTime.value += since * 1.4; // by the clock, so a slow computer shows the same speed
+    if (drift) U.uTime.value += since * 2.4; // by the clock, so a slow computer shows the same speed
     if (trip) {
       moving = true;
       if (trip.hold) trip.hold--;    // the first pictures take longer: the clock starts after them
