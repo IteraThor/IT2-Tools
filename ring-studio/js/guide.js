@@ -39,19 +39,16 @@ export function createGuide(box, { colors, fine, setFine, download, print, close
         "<b>Use dry filament.</b> Damp filament leaves gaps and strings.",
         "<b>Use the plate and nozzle you want for the ring.</b> The surface of the plate shows on the front."),
       go("Ready", () => { mark("prepare"); open("calibrate"); })],
-    calibrate: () => {
-      const next = go("Next", () => open("test"), { disabled: !done("calibrate") });
-      return [
-        p("Do this once for every filament of your ring, in the tab <b>Calibration</b> of Bambu Studio."),
+    calibrate: () => [
+        p("<b>You can skip this.</b> The test in step 3 is what counts. Calibrating helps if your prints often have gaps or look rough. Do it for each filament, in the tab <b>Calibration</b> of Bambu Studio."),
         list("<b>Open Flow Rate.</b> Choose your filament and <b>Complete Calibration</b>.",
           "<b>Print the two sets of blocks.</b> Each time choose the block with the smoothest top.",
-          "<b>Save it.</b> You get a new filament with “Flow Rate Calibrated” in its name. Use that one from now on."),
-        el("details", {}, el("summary", { textContent: "Flow Dynamics: you can skip it" }), p("It mostly changes corners and the ends of lines, not gaps in the first layer. If you want it, do it before Flow Rate: on a P1P or P1S by hand in the same tab, other Bambu printers can do it when you send a print.")),
-        el("label", { className: "check" }, el("input", { type: "checkbox", checked: done("calibrate"), onchange: (e) => { mark("calibrate", e.target.checked); next.disabled = !e.target.checked; } }), "Flow Rate is done for every filament of my ring"),
-        next];
-    },
+          "<b>Save it.</b> You get a new filament with “Flow Rate Calibrated” in its name. Use that one for the test and the ring."),
+        el("details", {}, el("summary", { textContent: "Flow Dynamics" }), p("It mostly changes corners and the ends of lines, not gaps in the first layer. If you want it too, do it before Flow Rate: on a P1P or P1S by hand in the same tab, other Bambu printers can do it when you send a print.")),
+        go("Skip to the test", () => open("test")),
+        el("button", { className: "quiet", textContent: "I calibrated my filaments", onclick: () => { mark("calibrate"); open("test"); } })],
     test: () => {
-      const c = inks(), ready = done("calibrate"), blocks = el("div", { className: "blocks", innerHTML: FLOWS.map((f) => picture(f, c)).join("") });
+      const c = inks(), blocks = el("div", { className: "blocks", innerHTML: FLOWS.map((f) => picture(f, c)).join("") });
       const load = go(done("test") ? "Download again" : "Download the test", async () => {
         load.disabled = true;
         try {
@@ -61,23 +58,22 @@ export function createGuide(box, { colors, fine, setFine, download, print, close
           load.textContent = "Download again";
         } catch (e) { console.error(e); load.textContent = "That did not work, try again"; }
         load.disabled = false;
-      }, { disabled: !ready });
+      });
       return [
         p("Six small blocks on one plate, in the colors of your ring. Each gets a little more plastic in its first layer. All settings are in the file."),
         blocks,
         ...(setFine() ? [el("div", { className: "two", role: "group", "aria-label": "Nozzle" }, ...[false, true].map((f) => el("button", { textContent: `${f ? "0.2" : "0.4"} mm nozzle`, "aria-pressed": String(f === fine()), onclick: () => { setFine()(f); draw(); } })))] : []),
         p(`About ${fine() ? "2 hours, 10" : HOURS[c.length] + ", 15"} g.${colors().length < 2 ? " Take any second filament for it." : ""}`),
         load,
-        ...(ready ? [] : [p("Confirm the calibration first, or the test shows the wrong thing."), el("button", { className: "quiet", textContent: "Go to step 2", onclick: () => open("calibrate") })]),
         list("Open the file, choose your printer and plate. If it asks about changed settings, keep them.",
-          "Choose your calibrated filaments, in the same order as for the ring.",
+          "Choose the same filaments as for the ring, in the same order. The result only fits these.",
           "Print it, and let the plate cool down before you take the blocks off."),
         el("button", { className: "quiet", textContent: "I printed it", onclick: () => open("pick") })];
     },
     pick: () => {
       const f = flow(), none = saved.none, c = inks();
       const choose = (v) => { const all = { ...saved.flow }; if (v > 0) all[nozzle()] = +v; else delete all[nozzle()]; keep({ flow: all, none: v > 0 ? null : v }); draw(); box.querySelector(".result").scrollIntoView({ block: "nearest" }); };
-      const again = (much) => [p(`Your filament ${much ? "gets too much" : "needs more"} plastic`, "big"), p(`Do the Flow Rate calibration again and take the next ${much ? "lower" : "higher"} block there. Then print this test once more.`), go("Back to calibration", () => open("calibrate"))];
+      const again = (much) => [p(`Your filament ${much ? "gets too much" : "needs more"} plastic`, "big"), p(`Calibrate the Flow Rate in step 2, then print this test once more. Already done? Do it again and take the next ${much ? "lower" : "higher"} block there.`), go("Go to step 2", () => open("calibrate"))];
       return [
         p("Turn the blocks over and hold them under a lamp at a low angle."),
         el("div", { className: "looks", innerHTML: LOOKS }),
@@ -94,20 +90,20 @@ export function createGuide(box, { colors, fine, setFine, download, print, close
       list("<b>Warm up the plate</b> for about ten minutes before a big print.",
         "<b>Print the first layer slower.</b> Set the speeds of the initial layer to half.",
         "<b>Light colors look dirty?</b> Raise the Multiplier in “Flushing volumes” by 0.2.")],
-    trouble: () => [["Gaps between the lines everywhere", "Too little plastic. Take the next higher block of the test. If 1.05 is not enough, do the Flow Rate calibration again."],
-      ["Gaps only where two colors meet", "Keep the settings of the ring file, and check that every filament is calibrated, not only the main color."],
-      ["Rough, with ridges or scratches", "Too much plastic. Take a lower block. If 1.00 is rough too, do the Flow Rate calibration again."],
+    trouble: () => [["Gaps between the lines everywhere", "Too little plastic. Take the next higher block of the test. If 1.05 is not enough, calibrate the Flow Rate (step 2)."],
+      ["Gaps only where two colors meet", "Keep the settings of the ring file, and calibrate the Flow Rate of every filament, not only the main color."],
+      ["Rough, with ridges or scratches", "Too much plastic. Take a lower block. If 1.00 is rough too, calibrate the Flow Rate (step 2)."],
       ["Gaps on one side of the plate only", "The plate is dirty or not flat there. Wash it, look for crumbs below it, and switch on Bed Leveling when you send the print."],
       ["Corners or small letters come off", "Wash the plate again and keep cold air away from the printer."],
       ["A light color looks dirty", "The old color is still in the nozzle. Raise the Multiplier in “Flushing volumes”."],
       ["The front has a grainy pattern", "That is the surface of a textured plate, not a fault. For a smooth front use a smooth plate."]].map(([q, a]) => el("details", {}, el("summary", { textContent: q }), p(a))),
   };
 
-  const row = ([id, name], i) => { const ok = i !== undefined && done(id); return el("button", { className: ok ? "ok" : "", onclick: () => open(id), "aria-label": ok ? `${name}, done` : name }, ...(i === undefined ? [] : [el("i", { textContent: ok ? "✓" : i + 1 })]), name); };
+  const row = ([id, name], i) => { const ok = i !== undefined && done(id); return el("button", { className: ok ? "ok" : "", onclick: () => open(id), "aria-label": ok ? `${name}, done` : id === "calibrate" ? `${name}, optional` : name }, ...(i === undefined ? [] : [el("i", { textContent: ok ? "✓" : i + 1 })]), name, ...(id === "calibrate" && !ok ? [el("small", { textContent: "optional" })] : [])); };
   function draw() {
     const top = box.scrollTop, n = STEPS.findIndex((s) => s[0] === page), title = [...STEPS, ...MORE].find((s) => s[0] === page)?.[1];
     const shut = el("button", { className: "round", onclick: close, "aria-label": "Close the guide", title: "Close", innerHTML: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>` });
-    if (!title) box.replaceChildren(el("div", { className: "head" }, el("h2", { textContent: "Print guide", tabIndex: -1 }), shut), p("Four steps to a clean front without gaps."), el("div", { className: "menu" }, ...STEPS.map(row)), el("div", { className: "menu" }, ...MORE.map((m) => row(m))));
+    if (!title) box.replaceChildren(el("div", { className: "head" }, el("h2", { textContent: "Print guide", tabIndex: -1 }), shut), p("One small test print to a clean front without gaps."), el("div", { className: "menu" }, ...STEPS.map(row)), el("div", { className: "menu" }, ...MORE.map((m) => row(m))));
     else box.replaceChildren(
       el("div", { className: "head" }, el("button", { className: "back", onclick: () => open(""), innerHTML: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>${n < 0 ? "Print guide" : `Step ${n + 1} of 4`}`, "aria-label": "Back to the menu of the guide" }), shut),
       el("h2", { textContent: title, tabIndex: -1 }), ...pages[page]());

@@ -334,9 +334,7 @@ header .bar { height: 44px; }
 .do { padding: 0; list-style: none; counter-reset: n; display: grid; gap: 10px; }
 .do li { position: relative; padding-left: 34px; }
 .do li::before { counter-increment: n; content: counter(n); position: absolute; left: 0; top: -1px; width: 23px; height: 23px; display: grid; place-items: center; border-radius: 50%; background: var(--on); color: var(--bar); font-size: 13px; font-weight: 700; }
-.check { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 18px; box-shadow: inset 0 0 0 1px var(--line); font-weight: 700; cursor: pointer; }
-.check:hover { background: var(--hover); }
-.check input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--hot); }
+.menu small { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--soft); }
 .blocks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .blocks svg { width: 100%; stroke: none; border-radius: 7px; box-shadow: 0 0 0 1px var(--line); }
 .blocks button { padding: 5px; border-radius: 12px; }

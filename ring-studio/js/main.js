@@ -1054,7 +1054,7 @@ let busy = false;
 // the first layer is the front of the ring: the way to the guide, or the result of its test
 function firstNote(fine) {
   const f = firstLayer(fine);
-  return el("button", { className: "first", onclick: () => openGuide(f ? "pick" : "") }, el("b", { textContent: f ? `First layer ${f.toFixed(2)}` : "Get a clean front" }), el("span", { textContent: f ? "From your test, already in the file" : "Calibrate and print one small test first" }));
+  return el("button", { className: "first", onclick: () => openGuide(f ? "pick" : "") }, el("b", { textContent: f ? `First layer ${f.toFixed(2)}` : "Get a clean front" }), el("span", { textContent: f ? "From your test, already in the file" : "Print one small test first" }));
 }
 const guide = createGuide($("guidebox"), {
   colors: () => usedInks(art).map((i) => art.colors[i]),
