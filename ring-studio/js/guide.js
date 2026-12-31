@@ -43,10 +43,11 @@ export function createGuide(box, { colors, fine, setFine, download, print, close
       const next = go("Next", () => open("test"), { disabled: !done("calibrate") });
       return [
         p("Do this once for every filament of your ring, in the tab <b>Calibration</b> of Bambu Studio."),
-        list("<b>Flow Dynamics.</b> On a P1P or P1S do it here by hand. Other Bambu printers can do it by themselves: switch it on when you send a print.",
-          "<b>Flow Rate.</b> Choose your filament and <b>Complete Calibration</b>. It prints two sets of blocks. Each time choose the block with the smoothest top.",
+        list("<b>Open Flow Rate.</b> Choose your filament and <b>Complete Calibration</b>.",
+          "<b>Print the two sets of blocks.</b> Each time choose the block with the smoothest top.",
           "<b>Save it.</b> You get a new filament with “Flow Rate Calibrated” in its name. Use that one from now on."),
-        el("label", { className: "check" }, el("input", { type: "checkbox", checked: done("calibrate"), onchange: (e) => { mark("calibrate", e.target.checked); next.disabled = !e.target.checked; } }), "I did this for every filament of my ring"),
+        el("details", {}, el("summary", { textContent: "Flow Dynamics: you can skip it" }), p("It mostly changes corners and the ends of lines, not gaps in the first layer. If you want it, do it before Flow Rate: on a P1P or P1S by hand in the same tab, other Bambu printers can do it when you send a print.")),
+        el("label", { className: "check" }, el("input", { type: "checkbox", checked: done("calibrate"), onchange: (e) => { mark("calibrate", e.target.checked); next.disabled = !e.target.checked; } }), "Flow Rate is done for every filament of my ring"),
         next];
     },
     test: () => {
