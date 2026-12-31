@@ -38,7 +38,8 @@ export const num = (x) => String(Math.round(x * 1e5) / 1e5).replace(/^-0$/, "0")
 export const RELS = `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
 export const TYPES = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>`;
 
-export function settingsFor(tpl, colors, fine, count) {
+// first: flow of the first layer from the test in the Print Guide, null = not tested
+export function settingsFor(tpl, colors, fine, count, first = null) {
   const n = colors.length, s = structuredClone(fine ? { ...tpl.settings, ...tpl.fine } : tpl.settings);
   for (const k of tpl.perFilament) s[k] = Array.from({ length: n }, () => s[k]).flat();
   s.filament_colour = colors.map((c) => c.toUpperCase());
@@ -50,6 +51,10 @@ export function settingsFor(tpl, colors, fine, count) {
     return a === b ? "0" : String(flush(colors[a], colors[b]));
   });
   s.flush_volumes_vector = Array(2 * n).fill("140");
+  if (first && first !== 1) {
+    s.initial_layer_flow_ratio = String(first);
+    s.different_settings_to_system[0] = [...s.different_settings_to_system[0].split(";").filter(Boolean), "initial_layer_flow_ratio"].sort().join(";"); // or Bambu Studio puts it back
+  }
   s.enable_prime_tower = n > 1 ? "1" : "0";
   s.wipe_tower_x = Array.from({ length: count }, () => String((fine ? TOWER_FINE : TOWER)[0]));
   s.wipe_tower_y = Array.from({ length: count }, () => String((fine ? TOWER_FINE : TOWER)[1]));
@@ -63,7 +68,7 @@ function flush(from, to) {
 }
 
 // fine: for a 0.2 mm nozzle. parts: {mesh: {pos, tri}, codes: string[], n: number}, in the order of the numbers on the back.
-export function build3mf(parts, colors, tpl, fine = false, title = "IT2 ring") {
+export function build3mf(parts, colors, tpl, fine = false, title = "IT2 ring", first = null) {
   const files = [], add = (s) => files.push(strToU8(s));
   add(`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-${tpl.settings.version}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">${title}</metadata><resources>`);
   let items = "", objects = "";
@@ -95,6 +100,6 @@ export function build3mf(parts, colors, tpl, fine = false, title = "IT2 ring") {
     "_rels/.rels": strToU8(RELS),
     "3D/3dmodel.model": model,
     "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${objects}${plateXml}</config>`),
-    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine, list.length), null, 1)),
+    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine, list.length, first), null, 1)),
   }, { level: 6 });
 }

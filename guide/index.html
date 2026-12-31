@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Print Guide - IT2 Tools</title>
+<meta name="description" content="Step by step to a clean first layer for the IT2 light ring: calibrate your filament, print one small test, done.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11.5' fill='none' stroke='%23FF5B1F' stroke-width='6'/%3E%3C/svg%3E">
+<link rel="preload" href="../ring-studio/fonts/texgyreadventor-bold.otf" as="font" type="font/otf" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1><a href="../" title="All tools"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/></svg>IT2 Tools</a><span>Print Guide</span></h1>
+  <a class="to" href="../ring-studio/">Ring Studio</a>
+</header>
+
+<div id="book">
+<nav aria-label="Guide">
+  <p>Clean first layer</p>
+  <a href="#prepare" data-step><i>1</i>Get ready</a>
+  <a href="#calibrate" data-step><i>2</i>Calibrate</a>
+  <a href="#test" data-step><i>3</i>Print the test</a>
+  <a href="#pick" data-step><i>4</i>Pick the best</a>
+  <p>Good to know</p>
+  <a href="#tricks">Extra tricks</a>
+  <a href="#trouble">Fix a problem</a>
+</nav>
+
+<main>
+<section id="page-prepare">
+  <h2>Get ready</h2>
+  <p class="lead">The front of the ring is printed face down. What you see later is the first layer, so it decides how the ring looks.</p>
+  <ol class="do">
+    <li><b>Wash the build plate</b> with warm water and dish soap, and dry it. Do not touch the top afterwards.</li>
+    <li><b>Use dry filament.</b> Damp filament leaves gaps and strings, and it makes every calibration wrong.</li>
+    <li><b>Use the plate and nozzle you want for the ring.</b> The surface of the plate shows on the front: smooth plate, smooth ring.</li>
+  </ol>
+  <a class="go" href="#calibrate" data-done="prepare">Ready</a>
+</section>
+
+<section id="page-calibrate">
+  <h2>Calibrate your filament</h2>
+  <p class="lead">This sets how much plastic comes out. Do it once for every filament of your ring, in the tab <b>Calibration</b> of Bambu Studio.</p>
+  <ol class="do">
+    <li><b>Flow Dynamics.</b> On a P1P or P1S do it here by hand. Newer printers and the X1 and A1 can do it by themselves: switch it on when you send a print.</li>
+    <li><b>Flow Rate.</b> Choose your filament and <b>Complete Calibration</b>. It prints two sets of blocks, first coarse, then fine. Each time choose the block with the smoothest top.</li>
+    <li><b>Save it.</b> Bambu Studio makes a new filament with “Flow Rate Calibrated” in its name. Use that one from now on.</li>
+  </ol>
+  <label class="check"><input type="checkbox" id="calibrated"><span>I did this for every filament of my ring</span></label>
+  <a class="go" href="#test" id="tested">Next</a>
+</section>
+
+<section id="page-test">
+  <h2>Print the test</h2>
+  <p class="lead">Six small blocks on one plate. Each one gets a little more plastic in its first layer, and nothing else changes. The settings are those of the ring and are already in the file.</p>
+  <div class="row blocks" id="show"></div>
+  <h3>Filaments of your ring</h3>
+  <div class="row" id="colors"></div>
+  <h3>Nozzle</h3>
+  <div class="row" id="nozzle"></div>
+  <p class="cost" id="cost"></p>
+  <button class="go" id="load">Download the test</button>
+  <p class="hint" id="locked">First calibrate your filaments, or the test shows the wrong thing. <a href="#calibrate">Go to step&nbsp;2</a></p>
+  <h3>In Bambu Studio</h3>
+  <ol class="do">
+    <li>Choose your printer and plate. If it asks about changed settings, keep them.</li>
+    <li>Choose your calibrated filaments, in the order shown above.</li>
+    <li>Slice and print. Let the plate cool down before you take the blocks off.</li>
+  </ol>
+  <a class="go second" href="#pick">I printed it</a>
+</section>
+
+<section id="page-pick">
+  <h2>Pick the best</h2>
+  <p class="lead">Turn the blocks over and hold them under a lamp at a low angle. Look at the plain areas and where two colors meet.</p>
+  <div class="row looks" id="looks"></div>
+  <h3>Which one is closed and still smooth?</h3>
+  <p>If two look the same, take the lower number.</p>
+  <div class="row blocks" id="choose" role="group" aria-label="Best block"></div>
+  <div class="row"><button class="other" data-none="low">1.05 still has gaps</button><button class="other" data-none="high">1.00 is already rough</button></div>
+  <div class="result" id="result" role="status" hidden></div>
+</section>
+
+<section id="page-tricks">
+  <h2>Extra tricks</h2>
+  <h3>Ring Studio already does this for you</h3>
+  <p>For your own prints, set these in Bambu Studio. They close the small gaps between walls and filling.</p>
+  <dl>
+    <dt>Wall generator</dt><dd>Arachne</dd>
+    <dt>Infill/Wall overlap</dt><dd>40 %</dd>
+    <dt>Line width, Initial layer</dt><dd>0.4 mm</dd>
+    <dt>Minimum wall width</dt><dd>60 %</dd>
+    <dt>Initial layer flow ratio</dt><dd id="mine">from your test</dd>
+  </dl>
+  <p class="hint">Some of these only show with “Develop mode” switched on in the Preferences. The values are for the 0.4 mm nozzle.</p>
+  <h3>Worth a try</h3>
+  <ul class="do">
+    <li><b>Warm up the plate.</b> Heat it for about ten minutes before a big plate, so that it is evenly warm and flat.</li>
+    <li><b>Print the first layer slower.</b> Set the speeds of the initial layer to half. It takes a few minutes longer.</li>
+    <li><b>Light colors first look dirty?</b> Raise the Multiplier in “Flushing volumes”, for example by 0.2.</li>
+  </ul>
+</section>
+
+<section id="page-trouble">
+  <h2>Fix a problem</h2>
+  <details><summary>Gaps between the lines everywhere</summary><p>Too little plastic. Take the next higher block of the test. If 1.05 is not enough, do the Flow Rate calibration again.</p></details>
+  <details><summary>Gaps only where two colors meet</summary><p>Use the file from Ring Studio with its own settings, and check that every filament is calibrated, not only the main color.</p></details>
+  <details><summary>Rough, with ridges or scratches</summary><p>Too much plastic. Take a lower block. If 1.00 is rough too, do the Flow Rate calibration again.</p></details>
+  <details><summary>Gaps on one side of the plate only</summary><p>The plate is dirty or not flat there. Wash it, look for crumbs below it, and switch on Bed Leveling when you send the print.</p></details>
+  <details><summary>Corners or small letters come off</summary><p>Wash the plate again and keep cold air away from the printer.</p></details>
+  <details><summary>A light color looks dirty</summary><p>The old color is still in the nozzle. Raise the Multiplier in “Flushing volumes”.</p></details>
+  <details><summary>The front has a grainy pattern</summary><p>That is the surface of a textured plate, not a fault. For a smooth front use a smooth plate.</p></details>
+</section>
+</main>
+</div>
+<script type="module" src="guide.js"></script>
+</body>
+</html>

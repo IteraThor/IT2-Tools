@@ -6,6 +6,7 @@ import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isCle
 import { PATTERNS, PALETTES, CALM } from "./patterns.js";
 import { OWN, isOwn, nameOf, addFont, dropFont, restoreFonts } from "./ownfonts.js";
 import { estimate, usedInks, makeFile } from "./print.js";
+import { firstLayer, keep } from "../../guide/saved.js";
 import { plates } from "./file3mf.js";
 import { isClosed } from "./wled.js";
 
@@ -1047,6 +1048,12 @@ grow.addEventListener("pointerdown", (e) => {
 
 // ---------------------------------------------------------------- print
 let busy = false;
+// the first layer is the front of the ring: the way to the test, or its result
+function firstNote(used, fine) {
+  const f = firstLayer(fine);
+  keep({ colors: used.map((i) => art.colors[i]), fine });
+  return el("a", { className: "first", href: f ? "../guide/#pick" : "../guide/" }, el("b", { textContent: f ? `First layer ${f.toFixed(2)}` : "Get a clean front" }), el("span", { textContent: f ? "From your test, already in the file" : "Calibrate and print one small test first" }));
+}
 function sheet() {
   if (art.wled) return wledSheet();
   const box = $("sheet"), bare = partList().some(isEnd), used = usedInks(art), r = [false, true].map((fine) => estimate(art, fine)), now = r[+ui.fine];
@@ -1060,7 +1067,7 @@ function sheet() {
     el("p", { textContent: used.length > 1 ? "Load the filaments in this order:" : "One filament is all you need." }),
     el("ol", { className: "ams" }, ...used.map((i, n) => { const li = el("li", {}, el("i"), String(n + 1)); li.style.setProperty("--c", art.colors[i]); return li; })),
     el("p", { className: "cost", textContent: `About ${Math.round(now.hours)} hours for all plates, ${now.changes ? `${now.changes} color changes` : "no color changes"}.` }),
-    go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
+    firstNote(used, ui.fine), go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
   box.hidden = false;
   $("print").setAttribute("aria-expanded", "true");
 }
@@ -1074,7 +1081,7 @@ function wledSheet() {
     el("p", { textContent: "For the 0.4 mm nozzle. Load the filaments in this order:" }),
     el("ol", { className: "ams" }, ...names.map((c, n) => { const li = el("li", { className: c === "clear" ? "clear" : "" }, el("i"), c === "clear" ? `${n + 1} Clear` : String(n + 1)); if (c !== "clear") li.style.setProperty("--c", c); return li; })),
     el("p", { className: "cost", textContent: `About ${Math.round(hours)} hours for all plates, ${changes} filament changes.` }),
-    go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
+    firstNote(used, false), go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
   box.hidden = false;
   $("print").setAttribute("aria-expanded", "true");
 }

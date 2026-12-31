@@ -7,6 +7,7 @@ import { engrave, INSIDE } from "./engrave.js";
 import { build3mf, plates } from "./file3mf.js";
 import { buildWled, wledPlates } from "./wled3mf.js";
 import { lineMesh, piecesOf, isClosed } from "./wled.js";
+import { firstLayer } from "../../guide/saved.js";
 
 const rough = (art, k) => labelsOf(art, k, 2);
 // filaments that are really on the ring; the ring's own color always is
@@ -75,7 +76,7 @@ export async function makeFile(art, fine, progress) {
     progress?.(out.length / (all.length + 1));
   }
   await new Promise((r) => setTimeout(r));
-  const bytes = build3mf(out, used.map((i) => art.colors[i]), template, fine);
+  const bytes = build3mf(out, used.map((i) => art.colors[i]), template, fine, undefined, firstLayer(fine));
   progress?.(1);
   return bytes;
 }
@@ -102,7 +103,7 @@ async function makeWled(art, progress) {
     progress?.(out.length / (all.length + 1));
   }
   await new Promise((r) => setTimeout(r));
-  const bytes = buildWled(out, { leg: parts.bleg, plain: parts.bplain }, [...used.map((i) => art.colors[i]), CLEAR], template);
+  const bytes = buildWled(out, { leg: parts.bleg, plain: parts.bplain }, [...used.map((i) => art.colors[i]), CLEAR], template, firstLayer(false));
   progress?.(1);
   return bytes;
 }

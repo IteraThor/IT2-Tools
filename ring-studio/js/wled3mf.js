@@ -8,7 +8,7 @@ import { fileName, flip, isLeg, partList, DEPTH } from "./ring.js";
 const FRONT = 5, PITCH = 29.2;       // front halves: like the parts of the normal ring
 const FRONT_BACK = 9, PITCH_BACK = 18.4; // back halves are only 13.7 mm wide, all twelve fit on one plate
 // The snaps of the back halves were tested with these settings, so they keep them.
-const TESTED = { wall_generator: "classic", infill_wall_overlap: "15%", initial_layer_line_width: "0.5", min_bead_width: "85%" };
+const TESTED = { wall_generator: "classic", infill_wall_overlap: "15%", initial_layer_line_width: "0.5", min_bead_width: "85%", initial_layer_flow_ratio: "1" };
 
 // Clear pieces print without any hollow, or the light breaks in it and shows patches: walls all the way in, along the ring.
 const SOLID = Object.entries({ wall_loops: "20", sparse_infill_density: "100%" }).map(([k, v]) => `<metadata key="${k}" value="${v}"/>`).join("");
@@ -17,7 +17,7 @@ export const wledPlates = () => { const all = partList().map(flip).sort((a, b) =
 const title = (n) => `Front ${fileName(n)}${isLeg(flip(n)) ? " (camera arm)" : ""}`;
 
 // fronts: [{ n, solids: [{ name, mesh, codes, clear }] }], backs: { leg, plain } meshes; colors: ring, art ..., clear last
-export function buildWled(fronts, backs, colors, tpl) {
+export function buildWled(fronts, backs, colors, tpl, first = null) {
   const files = [], add = (s) => files.push(strToU8(s)), clear = colors.length;
   add(`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-${tpl.settings.version}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">IT2 WLED ring</metadata><resources>`);
   let id = 0, serial = 100, items = "", objects = "";
@@ -66,6 +66,6 @@ export function buildWled(fronts, backs, colors, tpl) {
     "_rels/.rels": strToU8(RELS),
     "3D/3dmodel.model": model,
     "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${objects}${plateXml}</config>`),
-    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, false, 3), null, 1)),
+    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, false, 3, first), null, 1)),
   }, { level: 6 });
 }
