@@ -162,6 +162,7 @@ async function syncArms() {
   const n = layoutOf(art);
   for (const b of document.querySelectorAll("[data-arms]")) b.setAttribute("aria-pressed", String(+b.dataset.arms === art.arms));
   $("layout").querySelector("svg").outerHTML = miniRing(n);
+  if (!$("places").hidden) openPlaces(); // also after undo it shows what is on
   const late = setTimeout(() => say("Loading this ring …"), 700);
   try { await view.prepare(n); } catch (e) { console.error(e); return say("The other scene could not be loaded."); } finally { clearTimeout(late); }
   if (n !== layoutOf(art)) return;
@@ -201,7 +202,7 @@ function openPlaces() {
   box.replaceChildren(el("h2", { textContent: "Ring shape" }), el("div", { className: "choices", role: "group" }, ...FORMS.map((f) => {
     const place = f.id ? placeFor(f.id) : back;
     return choice(layoutOf({ arms: art.arms, place, shape: f.id }), f === now, f.name, f.what, () => {
-      closePops();
+      closePops(three || beside ? "places" : ""); // staying open it must not close first, that blinks
       pickArms(art.arms, place, f.id);
       if (three || beside) again(0); // the arm below follows the shape
     });
@@ -211,7 +212,7 @@ function openPlaces() {
   if (three) box.append(el("h2", { textContent: "Where does one arm point?" }), el("div", { className: `choices${art.shape ? " one" : ""}`, role: "group" }, ...(art.shape
     ? [choice(layoutOf(art), true, `At the ${arm.at}`, `The only way for this ring${arm.id === "top" ? ". An arm at the 20 works, but is not recommended" : ""}`, null)]
     : PLACES.map((p) => choice(layoutOf({ arms: 3, place: p.id }), p === arm, `At the ${p.at}`, p.what, () => {
-      closePops();
+      closePops(beside ? "places" : "");
       pickArms(3, p.id);
       if (beside) again(1);
       if (p.id === "top") say("An arm at the 20 works, but is not recommended.", 5000);
@@ -1002,7 +1003,7 @@ for (const b of document.querySelectorAll("[data-tool]")) b.addEventListener("cl
 $("undo").onclick = () => travel(past, future);
 $("redo").onclick = () => travel(future, past);
 $("dice").onclick = dice;
-for (const b of document.querySelectorAll("[data-arms]")) b.onclick = () => { const open = !$("places").hidden && innerWidth >= 1100; closePops(); pickArms(+b.dataset.arms, art.place, art.shape); if (open) openPlaces(); };
+for (const b of document.querySelectorAll("[data-arms]")) b.onclick = () => { const open = !$("places").hidden && innerWidth >= 1100; closePops(open ? "places" : ""); pickArms(+b.dataset.arms, art.place, art.shape); if (open) openPlaces(); };
 $("layout").onclick = () => ($("places").hidden ? openPlaces() : closePops());
 $("explode").onclick = () => {
   const on = !view.goal.open;

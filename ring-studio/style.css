@@ -222,7 +222,7 @@ header .bar { height: 44px; }
 #places h2 { font-size: 17px; letter-spacing: -.02em; margin: 0 4px 12px; } #places .choices + h2 { margin-top: 20px; }
 .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .choices button { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 8px; border-radius: 18px; text-align: left; box-shadow: inset 0 0 0 1px var(--line); transition: background .15s; }
-.choices button:enabled:hover { background: var(--hover); }
+.choices button:enabled:not([aria-pressed="true"]):hover { background: var(--hover); }
 .choices.one { grid-template-columns: 1fr; } .choices button:disabled { opacity: 1; cursor: default; }
 .choices svg { width: 58px; flex: none; }
 .choices b { display: block; font-size: 16px; letter-spacing: -.02em; }
