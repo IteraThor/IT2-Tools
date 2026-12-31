@@ -374,3 +374,34 @@ header h1, .arms, .kinds, .acts > *, #low, #over { transition: opacity .3s, visi
 /* close to the ring the black surround is behind the bars: a thin edge keeps them apart */
 .near .bar, .near #dock, .near .solid, .near .pop { box-shadow: 0 0 0 1px var(--line); }
 
+/* first visit: the top bar is lit up step by step, the rest waits behind a veil */
+#scrim { position: fixed; inset: 0; z-index: 2; background: rgb(20 20 20 / .5); opacity: 0; visibility: hidden; transition: opacity .3s, visibility .3s; }
+[data-tour] #scrim { opacity: 1; visibility: visible; }
+[data-tour="3"] #scrim { opacity: .4; }
+[data-tour] #note { top: auto; bottom: calc(24px + var(--tour, 0px)); }
+[data-tour] header h1, [data-tour] .acts, [data-tour="1"] .arms, [data-tour="2"] .kinds, [data-tour="3"] .kinds { opacity: .25; }
+[data-tour="1"] .kinds, [data-tour="2"] .arms, [data-tour="3"] .arms { box-shadow: 0 0 0 3px #ff5b1f, 0 0 34px 4px rgb(255 91 31 / .65); }
+[data-tour] .arms > :not(.asked) { opacity: .3; }
+[data-tour="2"] .arms > span { opacity: 1; }
+[data-tour] .bar .asked, [data-tour] .bar .asked[aria-pressed="true"], [data-tour] .bar .asked[aria-expanded="true"] { background: #ff5b1f; color: #141414; opacity: 1; }
+[data-tour] #layout.asked { background: #ff5b1f; }
+[data-tour] .bar .asked:hover { background: #f6f3ec; }
+[data-tour] #layout .main { stroke: currentColor; }
+#tour { width: min(340px, calc(100vw - 24px)); padding: 18px 20px; font-size: 15px; line-height: 1.4; }
+#tour::before { content: ""; position: absolute; left: var(--tip); top: -7px; width: 16px; height: 16px; margin-left: -8px; rotate: 45deg; border-radius: 3px; background: inherit; }
+#tour.low { bottom: max(12px, env(safe-area-inset-bottom)); }
+#tour.low::before, #tour.side::before { display: none; }
+#tour.side { width: min(340px, calc(42vw - 24px)); max-height: calc(100dvh - 125px); overflow: auto; }
+.beside #places { left: 12px !important; width: min(400px, 58vw); }
+#tour small { color: var(--soft); font-size: 13px; font-weight: 700; }
+#tour h2, #phone h2 { font-size: 22px; line-height: 1.15; letter-spacing: -.035em; margin: 3px 0 6px; }
+#tour .row { display: flex; gap: 8px; }
+#tour .row:not(:empty) { margin-top: 14px; }
+#tour .go { height: 48px; flex: 1; }
+#tour .quiet { width: auto; height: 48px; margin: 0; padding: 0 16px; }
+#tour .row .quiet:only-child { margin-left: -16px; height: 36px; }
+[data-tour] #places { max-height: calc(100dvh - 125px - var(--tour, 0px)); }
+#phone { width: min(360px, calc(100vw - 32px)); margin: auto; padding: 24px; border: 0; border-radius: 28px; background: var(--bar); color: var(--on); font-size: 16px; line-height: 1.45; }
+#phone::backdrop { background: rgb(20 20 20 / .6); }
+#phone h2 { font-size: 25px; }
+#phone .go { margin-top: 20px; background: #ff5b1f; color: #141414; }

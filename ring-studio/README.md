@@ -48,6 +48,7 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 | `js/cut.js`, `js/cdt.js` | Cut the front of a part along the outlines of the art |
 | `js/file3mf.js`, `js/print.js` | Print file, time estimate |
 | `js/guide.js`, `js/firsttest.js`, `js/saved.js` | Print guide, its test print, what it remembers |
+| `js/welcome.js` | First visit: phone note and the three choices before the rest unlocks (kept in the browser as `it2-ring-studio-start`; delete that to see it again) |
 | `model/` | Ring parts, traced light, print settings |
 | `tools/` | Make `model/` again: `make_ring.py`, `make_special.py` (parts of the flat and open rings, from their print files), `make_wled.py` (WLED ring, from its print files), `meshes.py` (used by both), `board.py`, `digits.py` (numbers of the board, used by `bake.py`), `bake.py` (Blender; once for each light and layout), `pack.py` (once for each layout); `seam.py` measures the joints; `marks.py` digits; `nozzle.py` settings for the 0.2 mm nozzle |
 

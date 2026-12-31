@@ -8,6 +8,7 @@ import { OWN, isOwn, nameOf, addFont, dropFont, restoreFonts } from "./ownfonts.
 import { estimate, usedInks, makeFile } from "./print.js";
 import { firstLayer } from "./saved.js";
 import { createGuide } from "./guide.js";
+import { createWelcome } from "./welcome.js";
 import { plates } from "./file3mf.js";
 import { isClosed } from "./wled.js";
 
@@ -243,7 +244,7 @@ const form = () => FORMS.find((f) => f.id === (ARMS[layoutOf(art)].shape));
 const miniRing = (n) => `<svg viewBox="0 0 40 40" aria-hidden="true">${ARMS[n].shape ? within(n, () => { const a = way.tip ? 12 : 0, p = Array.from({ length: 73 }, (_, i) => wayAt(a + ((LEN - 2 * a) * i) / 72 - (a || i < 72 ? 0 : 0.01))); return `<path d="M${p.map((q) => `${(20 + q.x / 27.2).toFixed(2)} ${(20 - q.y / 27.2).toFixed(2)}`).join("L")}"/>`; }) : '<circle cx="20" cy="20" r="13"/>'}<circle class="f" cx="20" cy="20" r="5"/>${ARMS[n].legs.map((k) => `<path class="cam${k % 3 ? "" : " main"}" d="M20 3.5v7" transform="rotate(${(k + ARMS[n].turn) * 30} 20 20)"/>`).join("")}</svg>`;
 function openPlaces() {
   closePops("places");
-  const box = $("places"), b = $("layout").getBoundingClientRect(), beside = innerWidth >= 1100; // beside the ring there is room: it stays open there, so people can try them all
+  const box = $("places"), b = $("layout").getBoundingClientRect(), beside = innerWidth >= 1100, stay = beside || welcome.on; // beside the ring there is room: it stays open there, so people can try them all
   $("note").classList.remove("on");
   const choice = (n, on, title, what, go, warn = "") => el("button", { className: warn, disabled: !go, "aria-pressed": String(on), innerHTML: `${miniRing(n)}<span><b>${title}</b><small>${what}</small></span>`, onclick: go, onpointerenter: () => view.fetch(n) });
   const again = (group) => { openPlaces(); box.querySelectorAll(".choices")[group].querySelector('[aria-pressed="true"]').focus({ preventScroll: true }); };
@@ -252,9 +253,9 @@ function openPlaces() {
   else box.replaceChildren(el("h2", { textContent: "Ring shape" }), el("div", { className: "choices", role: "group" }, ...FORMS.map((f) => {
     const place = f.id ? placeFor(f.id) : back;
     return choice(layoutOf({ arms: art.arms, place, shape: f.id }), f === now, f.name, f.what, () => {
-      closePops(three || beside ? "places" : ""); // staying open it must not close first, that blinks
+      closePops(three || stay ? "places" : ""); // staying open it must not close first, that blinks
       pickArms(art.arms, place, f.id);
-      if (three || beside) again(0); // the arm below follows the shape
+      if (three || stay) again(0); // the arm below follows the shape
     });
   })));
   // the round ring can be turned any way, the others have only one
@@ -262,9 +263,9 @@ function openPlaces() {
   if (three) box[art.wled ? "prepend" : "append"](el("h2", { textContent: "Where does one arm point?" }), el("div", { className: `choices${art.shape ? " one" : ""}`, role: "group" }, ...(art.shape
     ? [choice(layoutOf(art), true, `At the ${arm.at}`, `The only way for this ring${arm.id === "top" ? ". An arm at the 20 works, but is not recommended" : ""}`, null)]
     : PLACES.map((p) => choice(layoutOf({ ...art, place: p.id }), p === arm, `At the ${p.at}`, p.what, () => {
-      closePops(beside ? "places" : "");
+      closePops(stay ? "places" : "");
       pickArms(3, p.id);
-      if (beside) again(art.wled ? 0 : 1);
+      if (stay) again(art.wled ? 0 : 1);
       if (p.id === "top") say("An arm at the 20 works, but is not recommended.", 5000);
     }, p.id === "top" ? "warn" : "")))));
   box.hidden = false;
@@ -1175,7 +1176,9 @@ $("hide").onclick = () => { hideUi(!bare); $("hide").blur(); };
 $("lamp").onclick = () => { ui.night = !ui.night; view.setNight(ui.night); theme(); store(); };
 $("guide").onclick = () => ($("guidebox").hidden ? openGuide(guide.page) : closePops());
 $("print").onclick = () => { if ($("sheet").hidden) { closePops("sheet"); sheet(); } else closePops(); };
+const welcome = createWelcome({ openLayout: openPlaces, closeLayout: () => closePops(), fixed: () => !!art.wled && art.arms === 4 });
 addEventListener("keydown", (e) => {
+  if (welcome.on) return;
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && document.activeElement.type !== "range", mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (mod && k === "z" && !typing) { e.preventDefault(); e.shiftKey ? travel(future, past) : travel(past, future); }
   else if (mod && k === "y" && !typing) { e.preventDefault(); travel(future, past); }
@@ -1212,7 +1215,10 @@ async function start() {
   tray();
   kinds();
   buttons();
-  if (location.hash === "#guide") openGuide();
-  requestAnimationFrame(() => requestAnimationFrame(() => { $("cover").classList.add("gone"); hint($("guidebox").hidden); }));
+  requestAnimationFrame(() => requestAnimationFrame(async () => {
+    $("cover").classList.add("gone");
+    await welcome.run();
+    if (location.hash === "#guide") openGuide(); else hint(true);
+  }));
 }
 start().catch((e) => { console.error(e); $("cover").textContent = "The 3D view could not start. Please try another browser."; });
