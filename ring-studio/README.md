@@ -1,8 +1,11 @@
 # Ring Studio
 
-Web page to put words and a simple design on the normal (not WLED) IT2 light ring, for 3 or 4 cameras (4 stand as an X). Round, with a flat, open or extra wide open top for low ceilings, or with an open or extra wide open bottom.
+Web page to put words and a simple design on the IT2 light ring, normal or WLED, for 3 or 4 cameras (4 stand as an X). Round, with a flat, open or extra wide open top for low ceilings, or with an open or extra wide open bottom.
 One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywhere.
 
+- "Normal / WLED": the WLED ring has fewer choices: round, the designs Plain, Slash, Shift and Dial (all with the front light off), color of the ring plus two more plus clear, 0.4 mm nozzle. Going back brings back the design, colors and shape of the normal ring if they were not changed since.
+- WLED ring, light line: the clear line in the front is closed behind words (same shape, color of the ring), so text can use the full front. "Light line behind text" lets it run on, words then shrink to the room beside it. Click the light next to the filaments to switch off the light at the front or outwards (`front`, `side` in `js/main.js`): that clear part is then printed in the color of the ring, and without the front light the art uses the full front and all designs are offered (`WLED` in `js/patterns.js` says which filament stands for the third color). A design that needs the full front makes way for Shift when the front light goes on, and comes back when it goes off. One of the two always stays on. Switching the outside light turns the view to the side if it faces the front, the switch for the front turns it back (`showLight`). The color of the light is only a preview; its glow on the wall is a simple formula, not traced.
+- WLED ring, export: 24 parts on 3 plates, clear is the last filament. Clear pieces are solid (`SOLID` in `js/wled3mf.js`): hollow spots would show as patches in the light. The front halves have their number on the slope inside, 0.6 mm deep; the back halves have none, they are all the same except those for the arms. Back halves keep the wall settings of the printed test pieces, front halves use those of the normal ring (few gaps in the first layer).
 - Starts with the design Shift, "IT2 2027" at the top and "YOUR TEXT" at the bottom (`start` in `js/main.js`), or with the last ring of this browser.
 - Art only on the flat front (16.5 mm wide): it is done after three layers.
 - Four filaments at most: color of the ring and three more.
@@ -35,13 +38,14 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 | `js/art.js` | Fonts, words |
 | `js/fit.js` | Joint between two letters |
 | `js/seats.js`, `js/layout.js` | Where words go for each layout of the arms |
+| `js/wled.js`, `js/wled3mf.js` | Light line of the WLED ring, open or closed; its print file |
 | `js/engrave.js`, `js/marks.js` | Place of a part on its back; outlines of the digits |
 | `js/ownfonts.js` | Font files people bring themselves |
 | `js/view.js` | 3D scene |
 | `js/cut.js`, `js/cdt.js` | Cut the front of a part along the outlines of the art |
 | `js/file3mf.js`, `js/print.js` | Print file, time estimate |
 | `model/` | Ring parts, traced light, print settings |
-| `tools/` | Make `model/` again: `make_ring.py`, `make_special.py` (parts of the flat and open rings, from their print files), `board.py`, `digits.py` (numbers of the board, used by `bake.py`), `bake.py` (Blender; once for each light and layout), `pack.py` (once for each layout); `seam.py` measures the joints; `marks.py` digits; `nozzle.py` settings for the 0.2 mm nozzle |
+| `tools/` | Make `model/` again: `make_ring.py`, `make_special.py` (parts of the flat and open rings, from their print files), `make_wled.py` (WLED ring, from its print files), `meshes.py` (used by both), `board.py`, `digits.py` (numbers of the board, used by `bake.py`), `bake.py` (Blender; once for each light and layout), `pack.py` (once for each layout); `seam.py` measures the joints; `marks.py` digits; `nozzle.py` settings for the 0.2 mm nozzle |
 
 After a change to the ring in Fusion: export the parts, run `make_ring.py`; bake again only if the shape changed visibly.
 Fonts: licences in `fonts/licenses/`.

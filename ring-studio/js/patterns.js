@@ -5,6 +5,7 @@
 // g.W its width, g.L once around, g.at(h) = where h o'clock is, g.has(h) = is there anything at h o'clock, g.ink[0..3] the filaments (0 = the ring itself), g.z = size (1 = normal), g.s = length scale.
 // Nothing is thinner than 0.8 mm, two lines of a 0.4 mm nozzle.
 
+import { LEN } from "./ring.js";
 import { beside } from "./layout.js";
 
 const TAU = Math.PI * 2;
@@ -314,7 +315,23 @@ const calm = {
   }), [BLACK, "#FF5B1F", WHITE, GRAPHITE], [["IT2", "Righteous", 0, 9.5, 2]]],
 };
 const LOUD = ["#151515", "#FF5B1F", "#F3ECDD", "#2B6FE8"];
-const pack = (o, quiet) => Object.entries(o).map(([id, [name, draw, colors = LOUD, words = []]]) => ({ id, name, draw, colors, words, quiet }));
+// The WLED ring has less room, one color less (the clear filament takes a place) and its light line, so only the first three fit;
+// full = only without the light in the front, then the art has the whole front.
+// inks: which filament stands for each of the four; wide: goes beside the words, where the light line is closed as well -
+// pad = mm from a word, empty = places without words. Colors: ring and two more. swap: the main color of the design is its
+// fourth, here it is the second.
+const WLED = {
+  slash: { inks: [0, 1, 2, 1], wide: { pad: (z) => 7 + 2 * 5.2 * z + 1.5 * z + 3 + 2.5, empty: () => [[0, 6], [LEN / 2, 6]] } },
+  dial: {},
+  shift: { inks: [0, 2, 2, 1], swap: true, colors: [BLACK, "#6A6D72", WHITE, RED] },
+  pro: { full: true, inks: [0, 1, 2, 1] }, label: { full: true, inks: [0, 1, 2, 1] }, pin: { full: true, inks: [0, 1, 2, 1] },
+  sakura: { full: true, inks: [0, 1, 2, 2] },
+  seigaiha: { full: true, inks: [0, 2, 2, 1], swap: true, colors: ["#12233F", "#6C9CCB", "#F6F1E6", "#E0432F"] },
+  wings: { full: true, inks: [0, 1, 2, 2] },
+  liquid: { full: true, inks: [0, 1, 2, 1] }, braid: { full: true, inks: [0, 1, 2, 1] }, pixels: { full: true, inks: [0, 1, 2, 1] }, cracks: { full: true, inks: [0, 1, 2, 1] },
+  segments: { full: true, inks: [0, 1, 2, 2] }, numbers: { full: true, inks: [0, 1, 2, 2] },
+};
+const pack = (o, quiet) => Object.entries(o).map(([id, [name, draw, colors = LOUD, words = []]]) => ({ id, name, draw, colors, words, quiet, wled: WLED[id] }));
 export const PATTERNS = [...pack(calm, true), ...pack(list, false)];
 
 // Sets of four that go together: ring, then three inks.

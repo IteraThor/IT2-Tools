@@ -5,7 +5,7 @@ import { zipSync, strToU8 } from "../vendor/fflate.module.js";
 
 import { fileName, flip, kindOf, partList, isEnd, isLeg } from "./ring.js";
 
-const BED = 256, STEP = BED * 1.2;
+export const BED = 256, STEP = BED * 1.2;
 const PITCH = 29.2, FRONT = 5;      // mm from part to part / from the front edge of the bed
 const HIGH = 36.8, GAP = 4.5;       // front to back of a normal part, and free room between two parts
 // Up to six parts per plate, by the numbers on their backs, stacked like bowls; the room behind them is for the prime
@@ -34,11 +34,11 @@ const plateName = (list) => {
 };
 
 const turned = (deg) => { const c = num(Math.cos((deg * Math.PI) / 180)), s = Math.sin((deg * Math.PI) / 180); return `${c} ${num(s)} 0 ${num(-s)} ${c} 0 0 0 1`; };
-const num = (x) => String(Math.round(x * 1e5) / 1e5).replace(/^-0$/, "0");
-const RELS = `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
-const TYPES = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>`;
+export const num = (x) => String(Math.round(x * 1e5) / 1e5).replace(/^-0$/, "0");
+export const RELS = `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
+export const TYPES = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>`;
 
-function settingsFor(tpl, colors, fine, count) {
+export function settingsFor(tpl, colors, fine, count) {
   const n = colors.length, s = structuredClone(fine ? { ...tpl.settings, ...tpl.fine } : tpl.settings);
   for (const k of tpl.perFilament) s[k] = Array.from({ length: n }, () => s[k]).flat();
   s.filament_colour = colors.map((c) => c.toUpperCase());

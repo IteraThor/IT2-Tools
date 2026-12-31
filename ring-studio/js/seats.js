@@ -16,7 +16,7 @@ export function seatsFor(layout, hours) {
   // nothing at the bottom and an arm at the top: the same, with the small words above
   if (/^3-top-.*below$/.test(layout)) return (h) => (h === 0 ? (hours.includes(6) ? { clock: 9, repeat: 1 } : twice) : { clock: { 2: 1, 4: 2, 6: 3, 8: 10, 10: 11 }[h] ?? h, repeat: 1 });
   if (!/^3-(bottom|top)/.test(layout)) return (h) => ({ clock: h, repeat: 1 });      // flipped: nothing is in the way
-  const top = layout === "3-top";
+  const top = layout.startsWith("3-top");
   // a design with words only at 12, 4 and 8 fits between the arms as it is, or turned upside down
   if (hours.every((h) => h % 4 === 0)) return (h) => ({ clock: top ? (18 - h) % 12 : h, repeat: 1 });
   // the word that would be behind the upright arm shows twice; small words go right beside the arms

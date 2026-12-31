@@ -1,12 +1,13 @@
 import { createView, TEX_PAD } from "./view.js";
-import { LEN, isEnd, lenOf, startOf, setArms, within, way, partList, layoutOf, legNames, kindOf, blocked, joints, onJoint, hourAt, clockAt, later, hasHour, angleAt, turnAt, fromAngle, wayAt, ARMS, BAND, FLAT_V0, FLAT_V1 } from "./ring.js";
-import { fitWord, forgetFits } from "./fit.js";
+import { LEN, isEnd, lenOf, startOf, setArms, within, way, partList, layoutOf, legNames, kindOf, blocked, joints, onJoint, hourAt, clockAt, later, hasHour, angleAt, turnAt, fromAngle, wayAt, ARMS, BAND, FLAT_V0, FLAT_V1, line, artTop, wordTop, wordMid, sceneOf } from "./ring.js";
+import { fitWord, fitSeams, forgetFits } from "./fit.js";
 import { seatsFor, makeRoom, isHidden } from "./seats.js";
-import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isClear, partsOf, lineOf, forgetFonts } from "./art.js";
+import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isClear, partsOf, lineOf, forgetFonts, closedLine } from "./art.js";
 import { PATTERNS, PALETTES, CALM } from "./patterns.js";
 import { OWN, isOwn, nameOf, addFont, dropFont, restoreFonts } from "./ownfonts.js";
 import { estimate, usedInks, makeFile } from "./print.js";
 import { plates } from "./file3mf.js";
+import { isClosed } from "./wled.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -22,6 +23,8 @@ const root = document.documentElement;
 
 // ---------------------------------------------------------------- what is on the ring
 // own = the person chose the colors; font = one font for all words; gone = hours without a word
+// wled = the WLED ring; line = its light runs on behind the words; glow = color of the light in the picture; front, side = false: no light at the front or the outside;
+// back = what the normal ring had and the WLED ring cannot have, for the way back; wide = the design that waits until the front light is off again
 let art = { arms: 3, colors: [...PALETTES[0]], own: false, pattern: null, items: [] };
 const ui = { tool: "pattern", color: 1, sel: null, copy: 0, night: false, fine: false };
 const KEY = "it2-ring-studio-2";
@@ -36,12 +39,14 @@ const design = (id) => PATTERNS.find((p) => p.id === id);
 const clockOf = (it, a) => it.clock ?? seatsFor(layoutOf(a), [it.hour])(it.hour).clock;
 const spotOf = (it, a) => hourAt(it.hour === undefined ? it.at : clockOf(it, a));
 // puts them there; true when something moved
-const seat = (a = art) => within(layoutOf(a), () => seatNow(a));
+const setLine = (a) => { line.front = a.front !== false; line.through = !!(a.wled && a.line && line.front); };
+const seat = (a = art) => { setLine(art); return seatIn(a); };
+const seatIn = (a) => within(layoutOf(a), () => seatNow(a));
 function seatNow(a) {
   let moved = false;
   for (const it of a.items) {
     if (it.type !== "text" || (it.hour ?? it.at) === undefined) continue;
-    const u = spotOf(it, a), { off, open } = onJoint(u) ? fitWord(it) : { off: 0, open: 0 };
+    const u = spotOf(it, a), { off, open } = way.wled ? fitSeams(it, u) : onJoint(u) ? fitWord(it) : { off: 0, open: 0 };
     if (Math.abs(u - it.u) + Math.abs(off - (it.off || 0)) + Math.abs(open - (it.open || 0)) > 0.01) Object.assign(it, { u, off, open }), (moved = true);
   }
   return moved;
@@ -65,7 +70,7 @@ function dressedNow(a, id, pattern = { id, size: 1, seed: 4 }) {
     taken.add(clock);
     words.push(it);
   }
-  return { ...a, colors: a.own || !d ? a.colors : [...d.colors], pattern: d ? pattern : null, items: [...words, ...loose] };
+  return { ...a, colors: a.own || !d ? a.colors : [...((a.wled && d.wled?.colors) || d.colors)], pattern: d ? pattern : null, items: [...words, ...loose] };
 }
 const snapshot = () => JSON.stringify(art);
 
@@ -92,6 +97,7 @@ function travel(from, to) {
   syncArms();
   spools();
   tray();
+  kinds();
   buttons();
 }
 function store() {
@@ -149,6 +155,7 @@ function repaint(parts) {
     todo.clear();
     patternDirty = false;
     view.setBody(shown().colors[0]);
+    if (way.wled) { view.setClosed(closedLine(shown())); view.setGlow(glowNow(), sideOn()); }
     view.setArms(art.armColor || shown().colors[0]); // like the ring, until somebody picks a color for them
   });
 }
@@ -169,6 +176,45 @@ async function syncArms() {
   setArms(n);
   view.show(n);
   repaintAll();
+}
+// ---- normal or WLED
+const GLOWS = [["Warm white", "#FFC98A"], ["White", "#F4F6FF"], ["Red", "#FF2A1E"], ["Orange", "#FF7A14"], ["Yellow", "#FFC814"], ["Green", "#1EE650"], ["Cyan", "#14D2F0"], ["Blue", "#2850FF"], ["Purple", "#8C32FF"], ["Pink", "#FF32A0"]];
+const glowNow = () => art.glow || "#14D2F0";
+const kinds = () => { for (const b of document.querySelectorAll("[data-kind]")) b.setAttribute("aria-pressed", String((b.dataset.kind === "wled") === !!art.wled)); };
+async function pickKind(on) {
+  if (!!art.wled === on) return;
+  if (placing) finish();
+  closePops();
+  const old = art, id = art.pattern?.id ?? null;
+  let next = { ...art }, pattern = art.pattern, inks;
+  if (on) {
+    if (id && !fits(design(id), { ...art, wled: true })) { pattern = { id: "shift", size: 1, seed: 4 }; next.wide = { pattern: art.pattern }; }
+    // with colors of their own the main color of the design stays the main color
+    else if (art.own && design(id)?.wled.swap) next.colors = [0, 3, 2, 1].map((i) => art.colors[i]);
+    inks = [0, 1, 2, 2];               // a word in the third color takes the second
+    Object.assign(next, { wled: true, shape: undefined, place: art.shape ? roundPlace : art.place, back: { pattern: art.pattern, colors: art.colors, shape: art.shape, place: art.place } });
+  } else {
+    const { back, now } = art;
+    delete next.wled; delete next.back; delete next.now; delete next.wide;
+    if (back) {
+      if (id === now.id) pattern = back.pattern;
+      if (JSON.stringify(art.colors) === now.colors) next.colors = back.colors;
+      if (art.place === now.place) Object.assign(next, { shape: back.shape, place: back.place });
+    }
+  }
+  next.items = next.items.map((i) => ({ ...i, color: inks?.[i.color] ?? i.color }));
+  setLine(next);
+  const own = next.colors, again = (a) => dressed(a, pattern?.id ?? null, pattern);
+  art = again(makeRoom(next, old, again({ ...next, items: next.items.filter((i) => i.hour !== undefined) }).items));
+  if (!on && !art.own) art.colors = own;
+  if (on) art.now = { id: art.pattern?.id ?? null, colors: JSON.stringify(art.colors), place: art.place };
+  if (ui.color > (on ? 2 : 3)) ui.color = 1;
+  if (!selected()) leave();
+  commit();
+  kinds();
+  tray();
+  spools();
+  await syncArms();
 }
 let roundPlace;                      // where the person had the arm on the round ring, for the way back from another shape
 async function pickArms(arms, place, shape) {
@@ -199,7 +245,8 @@ function openPlaces() {
   const choice = (n, on, title, what, go, warn = "") => el("button", { className: warn, disabled: !go, "aria-pressed": String(on), innerHTML: `${miniRing(n)}<span><b>${title}</b><small>${what}</small></span>`, onclick: go, onpointerenter: () => view.fetch(n) });
   const again = (group) => { openPlaces(); box.querySelectorAll(".choices")[group].querySelector('[aria-pressed="true"]').focus({ preventScroll: true }); };
   const three = art.arms === 3, now = form(), back = art.shape ? roundPlace : art.place;
-  box.replaceChildren(el("h2", { textContent: "Ring shape" }), el("div", { className: "choices", role: "group" }, ...FORMS.map((f) => {
+  if (art.wled) box.replaceChildren(...(three ? [] : [el("p", { textContent: "Four arms always stand as an X." })]), el("p", { className: "last", textContent: "The WLED ring is always round here." }));
+  else box.replaceChildren(el("h2", { textContent: "Ring shape" }), el("div", { className: "choices", role: "group" }, ...FORMS.map((f) => {
     const place = f.id ? placeFor(f.id) : back;
     return choice(layoutOf({ arms: art.arms, place, shape: f.id }), f === now, f.name, f.what, () => {
       closePops(three || beside ? "places" : ""); // staying open it must not close first, that blinks
@@ -209,12 +256,12 @@ function openPlaces() {
   })));
   // the round ring can be turned any way, the others have only one
   const arm = PLACES.find((p) => p.id === art.place);
-  if (three) box.append(el("h2", { textContent: "Where does one arm point?" }), el("div", { className: `choices${art.shape ? " one" : ""}`, role: "group" }, ...(art.shape
+  if (three) box[art.wled ? "prepend" : "append"](el("h2", { textContent: "Where does one arm point?" }), el("div", { className: `choices${art.shape ? " one" : ""}`, role: "group" }, ...(art.shape
     ? [choice(layoutOf(art), true, `At the ${arm.at}`, `The only way for this ring${arm.id === "top" ? ". An arm at the 20 works, but is not recommended" : ""}`, null)]
-    : PLACES.map((p) => choice(layoutOf({ arms: 3, place: p.id }), p === arm, `At the ${p.at}`, p.what, () => {
+    : PLACES.map((p) => choice(layoutOf({ ...art, place: p.id }), p === arm, `At the ${p.at}`, p.what, () => {
       closePops(beside ? "places" : "");
       pickArms(3, p.id);
-      if (beside) again(1);
+      if (beside) again(art.wled ? 0 : 1);
       if (p.id === "top") say("An arm at the 20 works, but is not recommended.", 5000);
     }, p.id === "top" ? "warn" : "")))));
   box.hidden = false;
@@ -238,7 +285,7 @@ const lum = (h) => [1, 3, 5].reduce((s, i, k) => s + (parseInt(h.slice(i, i + 2)
 const contrast = (a, b) => { const x = lum(a) + 0.05, y = lum(b) + 0.05; return Math.max(x, y) / Math.min(x, y); };
 function theme() {
   // the buttons take the first ink of the art that stands out from the bar
-  const bar = ui.night ? "#f3efe6" : "#141414", hot = [1, 2, 3].map((i) => art.colors[i]).find((c) => contrast(c, bar) > 2.4) || (ui.night ? "#141414" : "#f3efe6");
+  const bar = ui.night ? "#f3efe6" : "#141414", hot = inksNow().map((i) => art.colors[i]).find((c) => contrast(c, bar) > 2.4) || (ui.night ? "#141414" : "#f3efe6");
   root.style.setProperty("--hot", hot);
   root.style.setProperty("--onhot", lum(hot) > 0.22 ? "#141414" : "#ffffff");
   root.classList.toggle("night", ui.night);
@@ -249,13 +296,15 @@ function buttons() {
   $("undo").disabled = !past.length;
   $("redo").disabled = !future.length;
 }
+// the WLED ring has one color less: the clear filament takes its place
+const inksNow = () => (art.wled ? [1, 2] : [1, 2, 3]);
 function spools() {
   const names = ["Ring", "Color 1", "Color 2", "Color 3"];
-  $("spools").replaceChildren(...art.colors.map((c, i) => el("button", {
+  $("spools").replaceChildren(...art.colors.slice(0, inksNow().length + 1).map((c, i) => el("button", {
     title: names[i], "aria-label": `${names[i]}, ${c}`, "aria-pressed": String(ui.color === i && selected()?.type === "text"),
     innerHTML: `<svg viewBox="0 0 40 40"><circle class="on" cx="20" cy="20" r="21.5"/><circle cx="20" cy="20" r="17.5" fill="${c}" stroke="none"/>${[16, 14.4, 12.8, 11.2, 9.6].map((r) => `<circle class="wind" cx="20" cy="20" r="${r}"/>`).join("")}<circle class="edge" cx="20" cy="20" r="17.5"/><circle class="hub" cx="20" cy="20" r="6.5"/><path d="M20 20V15.5M20 20l3.9 2.2M20 20l-3.9 2.2" stroke-width="1.6"/></svg>`,
     onclick: (e) => tapSpool(i, e.currentTarget),
-  })));
+  })), ...(art.wled ? [el("button", { className: "glow", title: "Light", "aria-label": `Light, ${[frontOn() && "front", sideOn() && "outside"].filter(Boolean).join(" and ")}, ${glowNow()}`, innerHTML: `<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="12" fill="none" stroke="${frontOn() ? glowNow() : "#8a8d90"}" stroke-width="${frontOn() ? 5 : 2}"/>${sideOn() ? `<circle cx="20" cy="20" r="17.5" fill="none" stroke="${glowNow()}" stroke-width="4" opacity=".35"/>` : ""}</svg>`, onclick: openGlow })] : []));
   theme();
 }
 function tapSpool(i) {
@@ -279,6 +328,54 @@ function setColor(i, c) {
   repaintAll();
   spools();
   chips();
+}
+// The light of the WLED ring: where it comes out, and its color. The color is only in the picture, the real one is set in WLED.
+// One of the two stays on, without any light it would be the normal ring.
+const frontOn = (a = art) => a.front !== false, sideOn = (a = art) => a.side !== false;
+const fits = (p, a = art) => !a.wled || !!p.wled && (!p.wled.full || !frontOn(a)); // can the ring have this design?
+function setLight(name, on) {
+  if (on) delete art[name]; else { art[name] = false; delete art[name === "front" ? "side" : "front"]; }
+  setLine(art);
+  // a design that needs the whole front makes way for Shift, and comes back if that is still there
+  if (art.pattern && !fits(design(art.pattern.id))) { const wide = { pattern: art.pattern, colors: art.colors }; art = { ...dressed(art, "shift"), wide }; }
+  else if (!frontOn() && art.wide) {
+    const { wide, ...rest } = art;
+    art = rest;
+    if (art.pattern?.id === "shift") { art = dressed(art, wide.pattern.id, wide.pattern); if (wide.colors) art.colors = wide.colors; }
+  }
+  if (!selected()) leave();
+  repaintAll();
+  commit();
+  spools();
+  tray();
+  openGlow();
+  showLight(name);
+}
+// The band around the outside is hidden from the front: the view turns to the side, unless it stands there already. The
+// switch for the front turns it back, if nobody moved it in between.
+let turned = null;                   // { from, to }: the view before and after
+function showLight(name) {
+  const g = view.goal, now = () => ({ near: g.near, at: g.at, yaw: g.yaw, pitch: g.pitch, roll: g.roll }), same = turned && JSON.stringify(now()) === JSON.stringify(turned.to);
+  if (name === "side" && !same && (Math.abs(g.yaw) < 0.7 || g.near > 0.35)) {
+    const from = now(), left = -1.5, d = left - g.at;
+    if (view.cam.near < 0.03) view.cam.at = g.at = left; else g.at += d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
+    Object.assign(g, { near: 0.12, yaw: -0.95, pitch: 0.12, roll: 0 });
+    turned = { from, to: now() };
+  } else if (name === "front" && same) { Object.assign(g, turned.from); turned = null; }
+  view.wake();
+}
+function openGlow() {
+  closePops("picker");
+  const box = $("picker"), set = (c) => { art.glow = c; repaintAll(); chips(); spools(); commit(); openGlow(); };
+  const where = (label, on, name) => el("button", { className: "same", "aria-pressed": String(on), onclick: () => setLight(name, !on) }, el("span", { textContent: label }), el("i"));
+  box.replaceChildren(el("p", {}, el("b", { textContent: "Light" })),
+    where("Front", frontOn(), "front"), where("Outside, on the wall", sideOn(), "side"),
+    el("p", { className: "sub" }, el("b", { textContent: "Color" }), el("span", { textContent: "Preview, you set it in WLED" })),
+    el("div", { className: "colors lights" }, ...GLOWS.map(([n, c]) => el("button", { title: n, "aria-label": n, "aria-pressed": String(c === glowNow()), style: `background:${c}`, onclick: () => set(c) }))));
+  box.hidden = false;
+  const b = $("spools").lastChild.getBoundingClientRect(), w = box.offsetWidth;
+  box.style.left = `${clamp(b.left + b.width / 2 - w / 2, 12, innerWidth - w - 12)}px`;
+  box.style.top = `${b.top - box.offsetHeight - 16}px`;
 }
 // i: one of the ring's filaments, or null for the camera arms: those only change in the picture. at: where the click was
 function openPicker(i, at) {
@@ -329,7 +426,7 @@ const stepper = (label, get, set) => {
   const go = (d) => { const i = STEPS.findIndex((s) => s >= get()), n = STEPS[clamp(i + d, 0, STEPS.length - 1)]; set(n); out.textContent = `${n}×`; };
   return el("div", { className: "count", role: "group", "aria-label": label }, el("button", { className: "round", "aria-label": "Fewer", textContent: "−", onclick: () => go(-1) }), out, el("button", { className: "round", "aria-label": "More", textContent: "+", onclick: () => go(1) }));
 };
-const toggle = (label, get, set) => { const b = el("button", { className: "pill", "aria-pressed": String(get()), textContent: label, onclick: () => { set(!get()); b.setAttribute("aria-pressed", String(get())); } }); return b; };
+const toggle = (label, get, set, more = "") => { const b = el("button", { className: "pill", "aria-pressed": String(get()), "aria-label": label + more, innerHTML: label + (more && `<span class="long">${more}</span>`), onclick: () => { set(!get()); b.setAttribute("aria-pressed", String(get())); } }); return b; };
 const PLUS = '<path d="M12 5v14M5 12h14"/>', NEXT = '<path d="M5 12h14M13 6l6 6-6 6"/>', BACK = '<path d="M19 12H5M11 6l-6 6 6 6"/>', BIN = '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7"/>', AGAIN = '<path d="M19 12a7 7 0 1 1-2.2-5.1M19 3.5V8h-4.5"/>';
 
 // the font is the same for all words
@@ -369,7 +466,7 @@ function openSpot(it) {
   const after = () => { show(); goTo(it); };
   // right, up: mm as the word reads
   const nudge = (right, up) => {
-    const q = copyOf(it), c = Math.cos(q.rot), s = Math.sin(q.rot), room = Math.max(0, (FLAT_V1 - FLAT_V0 - boxOf(it).h) / 2), v = it.v + right * s + up * c;
+    const q = copyOf(it), c = Math.cos(q.rot), s = Math.sin(q.rot), room = Math.max(0, (wordTop() - FLAT_V0 - boxOf(it).h) / 2), v = it.v + right * s + up * c;
     change(it, { u: (base(q.u) + right * c - up * s + 2 * LEN) % LEN, v: clamp(v, Math.min(it.v, BAND / 2 - room), Math.max(it.v, BAND / 2 + room)) });
     after();
   };
@@ -401,7 +498,7 @@ function tray() {
   const keep = box.querySelector(".reel")?.scrollLeft;
   if (ui.tool === "pattern") {
     const step = (way) => () => { const r = box.querySelector(".reel"); r.scrollBy({ left: way * CHIP * Math.floor(r.clientWidth / CHIP), behavior: "smooth" }); };
-    parts.push(el("div", { className: "deck" }, iconButton("Designs before", BACK, step(-1), "round step"), el("div", { className: "reel", onscroll: more }, ...[{ id: null, name: "Plain" }, ...PATTERNS].map((p) => el("button", {
+    parts.push(el("div", { className: "deck" }, iconButton("Designs before", BACK, step(-1), "round step"), el("div", { className: "reel", onscroll: more }, ...[{ id: null, name: "Plain" }, ...PATTERNS.filter((p) => fits(p))].map((p) => el("button", {
       className: "chip", "aria-pressed": String((art.pattern?.id ?? null) === p.id), "data-id": p.id ?? "", onclick: () => pickPattern(p.id),
       onpointerenter: (e) => e.pointerType === "mouse" && tryOn(p.id), onpointerleave: () => tryOn(),
     }, el("canvas", { width: 224, height: 108 }), el("b", { textContent: p.name })))),
@@ -424,7 +521,7 @@ function tray() {
     const list = wordsAround();
     parts.push(el("div", { className: "bar wide words" }, ...list.map((w) => { const b = el("button", { className: "pill face", title: "Change this text", textContent: w.text, onclick: () => edit(w) }); b.style.font = fontCss(w.font, w.font === "Press Start 2P" ? 12 : 19); b.style.lineHeight = "44px"; return b; }),
       el("button", { className: "pill add", innerHTML: `${icon(PLUS)}Add text`, onclick: addText })));
-    if (list.length) parts.push(el("div", { className: "bar" }, fontButton(), el("i"), list.length > 1 ? el("button", { className: "pill", title: "Spread all words evenly around the ring", textContent: "Space evenly", onclick: spreadWords }) : null, toggle("Isolate text", () => isClear(art), isolate)));
+    if (list.length) parts.push(el("div", { className: "bar" }, fontButton(), el("i"), list.length > 1 ? el("button", { className: "pill", title: "Spread all words evenly around the ring", textContent: "Space evenly", onclick: spreadWords }) : null, art.wled && frontOn() ? toggle("Light line", () => !!art.line, (on) => { if (on) art.line = true; else delete art.line; repaintAll(); commit(); }, " behind text") : toggle("Isolate text", () => isClear(art), isolate)));
   }
   box.replaceChildren(...parts);
   const reel = box.querySelector(".reel"), on = reel?.querySelector('[aria-pressed="true"]');
@@ -446,6 +543,10 @@ function more() {
   const reel = $("tray").querySelector(".reel");
   if (!reel) return;
   const deck = reel.parentNode, bar = deck.nextElementSibling, own = getComputedStyle($("tray")).flexWrap === "wrap"; // on small screens the row has a line of its own
+  // the few designs of the WLED ring often fit all at once
+  const all = Math.min(1200, $("low").clientWidth - 2 * parseFloat(getComputedStyle($("low")).paddingLeft)) - (own || !bar ? 0 : bar.offsetWidth + 10) >= reel.children.length * CHIP - 2;
+  deck.classList.toggle("all", all);
+  if (all) { reel.style.width = `${reel.children.length * CHIP - 2}px`; reel.style.setProperty("--l", 1); reel.style.setProperty("--r", 1); return; }
   const free = Math.min(1200, $("low").clientWidth - 2 * parseFloat(getComputedStyle($("low")).paddingLeft)) - (own || !bar ? 0 : bar.offsetWidth + 10) - deck.firstChild.offsetWidth - deck.lastChild.offsetWidth - (deck.firstChild.offsetWidth ? 16 : 4), n = reel.children.length;
   reel.style.width = `${Math.min(n * CHIP - 2, (Math.max(1, Math.floor(free / CHIP - 0.5)) + 0.5) * CHIP)}px`;
   const end = reel.scrollLeft + reel.clientWidth > n * CHIP - 12, rest = end ? 0 : n - Math.floor((reel.scrollLeft + reel.clientWidth + 12) / CHIP);
@@ -469,15 +570,16 @@ let chipRaf = 0;
 const plain = { arms: 3, place: undefined, shape: undefined };
 function chips() {
   if (chipRaf) return;
-  chipRaf = requestAnimationFrame(() => within("3", () => { // always the round ring with three arms
+  chipRaf = requestAnimationFrame(() => within(art.wled ? "3-wled" : "3", () => { // always the round ring with three arms
     chipRaf = 0;
     const flat = el("canvas", { width: 224, height: 72 }).getContext("2d", { willReadFrequently: true }), px = 72 / (FLAT_V1 - FLAT_V0 + 5);
     for (const b of document.querySelectorAll(".chip")) {
-      const id = b.dataset.id || null, a = art.pattern?.id !== id ? dressed({ ...art, ...plain, items: [] }, id) : layoutOf(art) === "3" ? art : dressed({ ...art, ...plain }, id, art.pattern), u0 = -112 / px, d = design(id);
+      const id = b.dataset.id || null, a = art.pattern?.id !== id ? dressed({ ...art, ...plain, items: [] }, id) : sceneOf(layoutOf(art)) === "3" ? art : dressed({ ...art, ...plain }, id, art.pattern), u0 = -112 / px, d = design(id);
       const mid = id === "segments" ? LEN / 40 : id === "wings" ? LEN / 6 : id === "shift" || id === "sakura" || id === "seigaiha" ? LEN / 4 : d?.quiet ? 14 + (a.items.find((i) => i.hour === 0)?.u ?? 0) : 0;
       flat.setTransform(px, 0, 0, -px, 112 - mid * px, 72 + (FLAT_V0 - 2.5) * px);
       drawPattern(flat, a, a.colors, mid + u0, mid - u0);
       if (d?.quiet) drawItems(flat, a, a.colors, mid + u0, mid - u0);
+      if (art.wled) { const shut = closedLine(a); flat.fillStyle = glowNow(); for (let x = 0; x < 224; x++) { const u = mid + u0 + (x + 0.5) / px; if (!isClosed(shut, ((u % LEN) + LEN) % LEN)) flat.fillRect(u - 0.5 / px - 0.02, artTop(), 1 / px + 0.04, 3); } }
       flat.setTransform(1, 0, 0, 1, 0, 0);
       const g = flat.createLinearGradient(0, 0, 0, 72);
       for (const [t, c] of [[0, "rgba(0,0,0,.1)"], [0.1, "rgba(255,255,255,.3)"], [0.28, "rgba(255,255,255,.07)"], [0.72, "rgba(0,0,0,.02)"], [1, "rgba(0,0,0,.5)"]]) g.addColorStop(t, c);
@@ -539,7 +641,7 @@ function spreadWords() {
   const onHour = (u) => hourNear(u, 0.5);
   const cost = (it, u) => {
     const half = boxOf(it).w / 2, at = copiesOf({ ...it, u, off: 0 }).map((q) => q.u), over = (spots) => at.filter((a) => spots.some(([m, l]) => Math.abs(wrapU(m - a)) < half + l)).length;
-    return 100 * over(arms) + (onHour(u) !== null && onJoint(hourAt(onHour(u))) ? 0 : 3 * over(seams.map((j) => [j, 0])));
+    return 100 * over(arms) + (onHour(u) !== null && (way.wled || onJoint(hourAt(onHour(u)))) ? 0 : 3 * over(seams.map((j) => [j, 0])));
   };
   const near = (it, u) => Math.min(...copiesOf({ ...it, u, off: 0 }).map((q) => Math.abs(wrapU(q.u - it.u))));
   let best = null;
@@ -716,7 +818,7 @@ async function forgetFont(f) {
   openFonts();
 }
 // the ink that stands out best from everything else
-const bestInk = () => [1, 2, 3].map((i) => [i, contrast(art.colors[0], art.colors[i])]).sort((a, b) => b[1] - a[1])[0][0];
+const bestInk = () => inksNow().map((i) => [i, contrast(art.colors[0], art.colors[i])]).sort((a, b) => b[1] - a[1])[0][0];
 function drop(it) {
   const p = partsOf(it);
   if (it.hour !== undefined) (art.gone ||= []).push(it.hour);
@@ -945,6 +1047,7 @@ grow.addEventListener("pointerdown", (e) => {
 // ---------------------------------------------------------------- print
 let busy = false;
 function sheet() {
+  if (art.wled) return wledSheet();
   const box = $("sheet"), bare = partList().some(isEnd), used = usedInks(art), r = [false, true].map((fine) => estimate(art, fine)), now = r[+ui.fine];
   const go = el("button", { className: "go", textContent: "Download for Bambu Studio", onclick: () => save(go) });
   box.replaceChildren(
@@ -960,6 +1063,20 @@ function sheet() {
   box.hidden = false;
   $("print").setAttribute("aria-expanded", "true");
 }
+function wledSheet() {
+  const box = $("sheet"), used = usedInks(art), { changes, hours } = estimate(art), names = [...used.map((i) => art.colors[i]), "clear"];
+  const go = el("button", { className: "go", textContent: "Download for Bambu Studio", onclick: () => save(go) });
+  box.replaceChildren(
+    el("h2", { textContent: "24 parts, 3 plates" }),
+    el("p", { textContent: `12 front halves on two plates, 12 back halves on the third. Made for ${art.arms} cams${art.arms === 3 ? `, one arm at the ${PLACES.find((p) => p.id === art.place).at}` : ""}. The arms go on the parts ${legNames().join(", ").replace(/, ([^,]+)$/, " and $1")}.` }),
+    el("p", { textContent: `Every front half has its number inside. Seen from the back they run clockwise, like the hours of a clock. The triangle points to the next part. The back halves are all the same, except those for the arms.` }),
+    el("p", { textContent: "For the 0.4 mm nozzle. Load the filaments in this order:" }),
+    el("ol", { className: "ams" }, ...names.map((c, n) => { const li = el("li", { className: c === "clear" ? "clear" : "" }, el("i"), c === "clear" ? `${n + 1} Clear` : String(n + 1)); if (c !== "clear") li.style.setProperty("--c", c); return li; })),
+    el("p", { className: "cost", textContent: `About ${Math.round(hours)} hours for all plates, ${changes} filament changes.` }),
+    go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
+  box.hidden = false;
+  $("print").setAttribute("aria-expanded", "true");
+}
 const download = (blob, name) => { const a = el("a", { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
 async function save(button) {
   if (busy) return;
@@ -968,7 +1085,7 @@ async function save(button) {
   button.textContent = "Painting the parts…";
   try {
     const bytes = await makeFile(art, fine, (p) => button.style.setProperty("--p", p));
-    download(new Blob([bytes], { type: "model/3mf" }), `IT2 ring - ${PATTERNS.find((p) => p.id === art.pattern?.id)?.name || "my art"}${art.arms === 4 ? " - 4 cams" : ""}${art.shape ? ` - ${form().name.toLowerCase()}` : art.arms === 3 && layoutOf(art) !== "3" ? ` - arm at the ${PLACES.find((p) => p.id === art.place).at}` : ""}${fine ? " - 0.2 nozzle" : ""}.3mf`);
+    download(new Blob([bytes], { type: "model/3mf" }), `IT2 ${art.wled ? "WLED " : ""}ring - ${PATTERNS.find((p) => p.id === art.pattern?.id)?.name || "my art"}${art.arms === 4 ? " - 4 cams" : ""}${art.shape ? ` - ${form().name.toLowerCase()}` : art.arms === 3 && sceneOf(layoutOf(art)) !== "3" ? ` - arm at the ${PLACES.find((p) => p.id === art.place).at}` : ""}${fine && !art.wled ? " - 0.2 nozzle" : ""}${!art.wled ? "" : !frontOn() ? " - no front light" : !sideOn() ? " - no outside light" : ""}.3mf`);
     say("Done. Open the file in Bambu Studio.");
   } catch (e) { console.error(e); say("The file could not be made. Please try again."); }
   busy = false;
@@ -990,9 +1107,9 @@ function hint(show) { if (show) say(matchMedia("(pointer: coarse)").matches ? "D
 function dice() {
   if (placing) finish();
   const pick = (a) => a[Math.floor(Math.random() * a.length)], old = art.pattern?.id;
-  const quiet = Math.random() < 0.7, all = PATTERNS.filter((p) => p.quiet === quiet && p.id !== old), p = pick(all), sets = quiet ? CALM : PALETTES;
+  const some = PATTERNS.filter((p) => fits(p) && p.id !== old), quiet = some.every((p) => p.quiet) || Math.random() < 0.7, p = pick(some.filter((p) => p.quiet === quiet)), sets = quiet ? CALM : PALETTES;
   art = dressed({ ...art, own: false }, p.id, { id: p.id, size: +(0.85 + Math.random() * 0.4).toFixed(2), seed: (Math.random() * 1e6) | 0 });
-  if (Math.random() < 0.6) art.colors = [...pick(sets)];
+  if (Math.random() < 0.6) { const c = pick(sets); art.colors = art.wled && p.wled.swap ? [c[0], c[3], c[2], c[1]] : [...c]; }
   trial = null;
   repaintAll();
   commit();
@@ -1003,6 +1120,7 @@ for (const b of document.querySelectorAll("[data-tool]")) b.addEventListener("cl
 $("undo").onclick = () => travel(past, future);
 $("redo").onclick = () => travel(future, past);
 $("dice").onclick = dice;
+for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => pickKind(b.dataset.kind === "wled");
 for (const b of document.querySelectorAll("[data-arms]")) b.onclick = () => { const open = !$("places").hidden && innerWidth >= 1100; closePops(open ? "places" : ""); pickArms(+b.dataset.arms, art.place, art.shape); if (open) openPlaces(); };
 $("layout").onclick = () => ($("places").hidden ? openPlaces() : closePops());
 $("explode").onclick = () => {
@@ -1055,6 +1173,7 @@ async function start() {
   forgetFonts();
   forgetFits();
   root.classList.toggle("night", ui.night);
+  setLine(art);
   setArms(layoutOf(art));
   view = await createView(stage, base);
   view.setNight(ui.night, true);
@@ -1065,6 +1184,7 @@ async function start() {
   syncArms();
   spools();
   tray();
+  kinds();
   buttons();
   requestAnimationFrame(() => requestAnimationFrame(() => { $("cover").classList.add("gone"); hint(true); }));
 }

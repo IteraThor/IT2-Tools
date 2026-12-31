@@ -9,7 +9,7 @@
 // 2. outlines are followed from crossing to crossing and simplified to straight pieces
 // 3. they are laid into the outline of the front, and everything is cut into triangles
 
-import { FLAT, midOf, toBed, fromBed } from "./ring.js";
+import { FLAT_V0, artTop, midOf, toBed, fromBed } from "./ring.js";
 import { layersOf } from "./art.js";
 import { Mesh2 } from "./cdt.js";
 
@@ -26,8 +26,8 @@ const Y0 = 345;
 const leaf = (c) => (c === 0 ? "" : c === 1 ? "8" : (c - 2).toString(16).toUpperCase() + "C");
 
 // --- 1 and 2: outlines
-function trace(art, k, tol, round) {
-  const { data, words, w, h } = layersOf(art, k, PX), n = w * h, S = [0, 1, 2, 3].map(() => new Float32Array(n));
+function trace(art, k, tol, round, top) {
+  const { data, words, w, h } = layersOf(art, k, PX, top), n = w * h, S = [0, 1, 2, 3].map(() => new Float32Array(n));
   for (let i = 0; i < n; i++) { const r = data[4 * i], g = data[4 * i + 1], b = data[4 * i + 2]; S[0][i] = Math.max(0, 255 - r - g - b); S[1][i] = r; S[2][i] = g; S[3][i] = b; }
   for (const { c, d } of words) S[4 + c] = Float32Array.from({ length: n }, (_, i) => d[4 * i]);
   const inks = words.map((q) => 4 + q.c);
@@ -45,7 +45,7 @@ function trace(art, k, tol, round) {
   if (one) return { one: L[0] };
   // rows 0 and h + 1 repeat the first and last row 1 mm outside the front, so that outlines run straight across its edge
   const H = h + 2, row = (y) => Math.min(h - 1, Math.max(0, y - 1)) * w;
-  const V = (y) => (y === 0 ? -1 : y === H - 1 ? FLAT + 1 : (y - 0.5) / PX), U = (x) => (x + 0.5 - w / 2) / PX;
+  const V = (y) => (y === 0 ? -1 : y === H - 1 ? top - FLAT_V0 + 1 : (y - 0.5) / PX), U = (x) => (x + 0.5 - w / 2) / PX;
   const pts = [], links = [], node = new Map(), mid = midOf(k), T = (u, v) => { const p = toBed(k, mid + u, v); p[1] -= Y0; return p; };
   const newNode = (x, y) => { const x0 = Math.floor(x), y0 = Math.floor(y); pts.push(T(U(x0) + (x - x0) / PX, V(y0) + (y - y0) * ((V(y0 + 1) || 0) - V(y0) || 0))); links.push([]); return pts.length - 1; };
   const cross = (x, y, down) => {
@@ -141,12 +141,14 @@ function frontOf(mesh) {
   return f;
 }
 
+// top: how far out the art goes on this mesh (the front of the WLED ring is in two pieces); touches(x, y): is this point on the
+// edge to the other piece? Art narrower than a line may go on there, so it stays.
 // mesh: the part; slot: filament number of each ink. Returns the new mesh and one color code per triangle.
-export function cutPart(mesh, art, k, slot, fine = false) {
-  for (const t of TRIES) try { return cut(mesh, art, k, slot, ...t, fine ? THIN / 2 : THIN); } catch (e) { if (t === TRIES.at(-1)) throw e; }
+export function cutPart(mesh, art, k, slot, fine = false, { top = artTop(), touches = null } = {}) {
+  for (const t of TRIES) try { return cut(mesh, art, k, slot, ...t, fine ? THIN / 2 : THIN, top, touches); } catch (e) { if (t === TRIES.at(-1)) throw e; }
 }
-function cut(mesh, art, k, slot, tol, move, thin) {
-  const t = trace(art, k, tol, (thin / THIN) * ROUND), f = frontOf(mesh), paint = (c) => leaf(slot[c & 3]);
+function cut(mesh, art, k, slot, tol, move, thin, top, touches) {
+  const t = trace(art, k, tol, (thin / THIN) * ROUND, top), f = frontOf(mesh), paint = (c) => leaf(slot[c & 3]);
   if (t.one !== undefined) {
     const tri = [...f.rest, ...f.flat].flat();
     return { mesh: { pos: mesh.pos, tri }, codes: [...f.rest.map(() => ""), ...f.flat.map(() => paint(t.one))] };
@@ -198,7 +200,7 @@ function cut(mesh, art, k, slot, tol, move, thin) {
       if (!a.out) a.votes[t.colorAt((x[0] + x[1] + x[2]) / 3 / GRID, (y[0] + y[1] + y[2]) / 3 / GRID)] += z;
       for (let i = 0; i < 3; i++) {
         const g = M.near[3 * q + i];
-        if (M.fixed[3 * q + i]) { a.round += Math.hypot(x[i] - x[(i + 1) % 3], y[i] - y[(i + 1) % 3]) / GRID; continue; }
+        if (M.fixed[3 * q + i]) { a.round += Math.hypot(x[i] - x[(i + 1) % 3], y[i] - y[(i + 1) % 3]) / GRID; if (touches && touches(x[i] / GRID, y[i] / GRID + Y0) && touches(x[(i + 1) % 3] / GRID, y[(i + 1) % 3] / GRID + Y0)) a.goesOn = true; continue; }
         if (g < 0) continue;
         const o = Math.floor(g / 3);
         if (area[o] < 0) { area[o] = area[s]; todo.push(o); }
@@ -211,7 +213,7 @@ function cut(mesh, art, k, slot, tol, move, thin) {
     const a = areas[area[q]], o = area[Math.floor(M.near[3 * q + i] / 3)], j = 3 * q + (i + 1) % 3;
     if (o !== area[q] && !areas[o].out) a.by.set(o, (a.by.get(o) || 0) + Math.hypot(M.x[M.tri[3 * q + i]] - M.x[M.tri[j]], M.y[M.tri[3 * q + i]] - M.y[M.tri[j]]));
   }
-  for (const a of areas.filter((a) => !a.out).sort((p, q) => p.size - q.size)) if ((2 * a.size) / a.round < thin && a.by.size) {
+  for (const a of areas.filter((a) => !a.out).sort((p, q) => p.size - q.size)) if ((2 * a.size) / a.round < thin && a.by.size && !a.goesOn) {
     const by = [...a.by].map(([o, l]) => [areas[o].color, l]), art = by.filter(([c]) => c < 4);
     a.color = (art.length ? art : by).sort((p, q) => q[1] - p[1])[0][0];
   }

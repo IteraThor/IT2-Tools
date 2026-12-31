@@ -7,31 +7,36 @@ import { Mesh2 } from "./cdt.js";
 
 const FLOOR = 27;                    // mm: the back is printed up to 27.4; two layers of 0.2 mm stay open
 const GRID = 1e4, Y0 = 345;
-const MID = 361.7, HIGH = 6;         // the digits stand in the middle of the outer band (r 357.4 to 366)
+// where the digits stand: on = does this point belong to the face, top and deep = its height and that of the floor, mid and high in mm across the ring
+const BACK = { on: (x, y, z) => z > DEPTH - 0.004, top: () => DEPTH, deep: () => FLOOR, mid: 361.7, high: 6 }; // the middle of the outer band (r 357.4 to 366)
+// WLED ring: on the slope inside a front half, the only place that is wide enough. 0.6 mm deep, because the slope prints in steps
+const slope = (x, y) => 7.67 - (Math.hypot(x, y) - 346.48) * 0.252663;
+export const INSIDE = { on: (x, y, z) => { const r = Math.hypot(x, y); return r > 346.4 && r < 352.1 && Math.abs(z - slope(x, y)) < 0.004; }, top: slope, deep: (x, y) => slope(x, y) - 0.6, mid: 349.25, high: 4.6 };
 const SIDE = -7 * (Math.PI / 180);   // beside the seat of the arm, left as seen from behind; on the left leg end of the extra wide ring there is only room on the right
 const APART = 0.7;                   // mm more between two digits
 
 // mesh: {pos, tri} of a part; text: digits, ":", "." and ">" for a triangle that points to the right; part: its kind
-export function engrave(mesh, text, part = "plain") {
+export function engrave(mesh, text, part = "plain", face = BACK) {
   if (!text) return mesh;
+  const MID = face.mid, HIGH = face.high, S = HIGH / 6; // MARKS are 6 mm high
   const { pos, tri } = mesh, rest = [], sides = new Set();
   for (let t = 0; t < tri.length; t += 3) {
     const v = [tri[t], tri[t + 1], tri[t + 2]];
-    if (!v.every((i) => pos[3 * i + 2] > DEPTH - 0.004)) { rest.push(...v); continue; }
+    if (!v.every((i) => face.on(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]))) { rest.push(...v); continue; }
     for (let i = 0; i < 3; i++) sides.add(v[i] + "," + v[(i + 1) % 3]);
   }
   const M = new Mesh2(2e6), old = new Map(), lines = [], border = [], cut = new Set();
   const at = (i) => { const v = M.add(Math.round(pos[3 * i] * GRID), Math.round((pos[3 * i + 1] - Y0) * GRID)); if (old.has(v) && old.get(v) !== i) throw new Error("two points in one place"); old.set(v, i); return v; };
   for (const s of sides) { const [a, b] = s.split(",").map(Number); if (!sides.has(b + "," + a)) border.push([at(a), at(b)]); }
 
-  const wide = [...text].reduce((s, c) => s + MARKS[c].w + APART, -APART), side = /^flat/.test(part) ? 0 : part === "widel" ? -SIDE : SIDE, sin = Math.sin(side), cos = Math.cos(side);
+  const wide = [...text].reduce((s, c) => s + MARKS[c].w * S + APART, -APART), side = face !== BACK || /^flat/.test(part) ? 0 : part === "widel" ? -SIDE : SIDE, sin = Math.sin(side), cos = Math.cos(side);
   let x = -wide / 2;
   for (const c of text) {
     for (const l of MARKS[c].l) {
-      const p = l.map(([px, py]) => { const a = x + px, r = MID - HIGH / 2 + py; return M.add(Math.round((a * cos + r * sin) * GRID), Math.round((r * cos - a * sin - Y0) * GRID)); });
+      const p = l.map(([px, py]) => { const a = x + px * S, r = MID - HIGH / 2 + py * S; return M.add(Math.round((a * cos + r * sin) * GRID), Math.round((r * cos - a * sin - Y0) * GRID)); });
       p.forEach((v, i) => { lines.push([v, p[(i + 1) % p.length]]); cut.add(v); });
     }
-    x += MARKS[c].w + APART;
+    x += MARKS[c].w * S + APART;
   }
   for (const [a, b] of [...border, ...lines]) M.line(a, b);
 
@@ -50,8 +55,8 @@ export function engrave(mesh, text, part = "plain") {
     }
   }
   const P = Array.from(pos), low = new Map();
-  const top = (v) => { if (!old.has(v)) { old.set(v, P.length / 3); P.push(M.x[v] / GRID, M.y[v] / GRID + Y0, DEPTH); } return old.get(v); };
-  const deep = (v) => { if (!low.has(v)) { low.set(v, P.length / 3); P.push(M.x[v] / GRID, M.y[v] / GRID + Y0, FLOOR); } return low.get(v); };
+  const top = (v) => { if (!old.has(v)) { old.set(v, P.length / 3); P.push(M.x[v] / GRID, M.y[v] / GRID + Y0, face.top(M.x[v] / GRID, M.y[v] / GRID + Y0)); } return old.get(v); };
+  const deep = (v) => { if (!low.has(v)) { low.set(v, P.length / 3); P.push(M.x[v] / GRID, M.y[v] / GRID + Y0, face.deep(M.x[v] / GRID, M.y[v] / GRID + Y0)); } return low.get(v); };
   for (let q = 0; q < N; q++) {
     if (!kind[q]) continue;
     const v = [0, 1, 2].map((i) => M.tri[3 * q + i]);

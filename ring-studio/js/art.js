@@ -1,7 +1,8 @@
 // What is on the ring, and how it is drawn. The same drawing goes on the 3D ring (real colors) and into
 // the print file (four pure colors that are read back as filament numbers).
 
-import { LEN, BAND, midOf, lenOf, partAt, way, later, layoutOf, hourAt, clockAt, hasHour, isLow, FLAT_V0, FLAT_V1 } from "./ring.js";
+import { LEN, BAND, midOf, lenOf, partAt, way, later, layoutOf, hourAt, clockAt, hasHour, isLow, FLAT_V0, artTop, wordTop, wordMid, line } from "./ring.js";
+import { stretches } from "./wled.js";
 import { PATTERNS } from "./patterns.js";
 import { isOwn } from "./ownfonts.js";
 import { makeSpace, REACH } from "./space.js";
@@ -32,9 +33,11 @@ export const forgetFonts = () => sizes.clear();
 
 // open = mm added between all letters, off = mm the word stands beside its place (see fit.js)
 const spread = (it) => (it.open ? ([...it.text].length - 1) * it.open : 0);
+// size of a word; where the light line runs on behind the words they have to fit beside it
+const scaleOf = (it, t) => (way.wled && line.through ? Math.min(it.size / t.cap, (wordTop() - FLAT_V0 - 1) / (t.a + t.d)) : it.size / t.cap);
 // a word around 0, 0 with y down, in mm
 export function drawWord(c, it) {
-  const t = textBox(it.text, it.font), k = it.size / t.cap, y = (t.a - t.d) / 2;
+  const t = textBox(it.text, it.font), k = scaleOf(it, t), y = (t.a - t.d) / 2;
   c.scale(k, k);
   c.font = fontCss(it.font, 100);
   let x = (t.l - t.r) / 2 - spread(it) / 2 / k, before = "";
@@ -43,9 +46,9 @@ export function drawWord(c, it) {
 }
 // where the cursor stands in a word: x before letter i, and the height of a capital, in mm around the middle, y up
 export function lineOf(it) {
-  const t = textBox(it.text, it.font), k = it.size / t.cap, lo = (-(t.a - t.d) / 2) * k, x0 = ((t.l - t.r) / 2) * k - spread(it) / 2;
+  const t = textBox(it.text, it.font), k = scaleOf(it, t), lo = (-(t.a - t.d) / 2) * k, x0 = ((t.l - t.r) / 2) * k - spread(it) / 2;
   const x = (i) => { probe.font = fontCss(it.font, 100); const s = it.text.slice(0, i); return x0 + probe.measureText(s).width * k + Math.min([...s].length, [...it.text].length - 1) * (it.open || 0); };
-  return { x, lo, hi: lo + it.size };
+  return { x, lo, hi: lo + k * t.cap };
 }
 // do the letters of this word touch, as in handwriting?
 export function joined(it) {
@@ -69,7 +72,7 @@ export function joined(it) {
 }
 // width and height in mm; size = height of a capital letter
 export function boxOf(it) {
-  const b = textBox(it.text, it.font), k = it.size / b.cap, h = Math.max(it.size * 0.5, (b.a + b.d) * k);
+  const b = textBox(it.text, it.font), k = scaleOf(it, b), h = Math.max(k * b.cap * 0.5, (b.a + b.d) * k);
   return { w: Math.max(4, (b.l + b.r) * k + spread(it)), h };
 }
 // every copy: place, turn; words on the lower half are turned so they stay upright
@@ -77,7 +80,7 @@ export function copiesOf(it) {
   const n = it.repeat || 1, h = clockAt(((it.u % LEN) + LEN) % LEN);
   return Array.from({ length: n }, (_, i) => {
     const u = later(it.u, i, n), low = isLow(u);
-    return !i || !way.shape || hasHour(h + (i * 12) / n) ? { u: u + (low ? -1 : 1) * (it.off || 0), v: it.v, rot: (it.rot || 0) + (low ? Math.PI : 0), low } : null; // no copy in the opening
+    return !i || !way.shape || hasHour(h + (i * 12) / n) ? { u: u + (low ? -1 : 1) * (it.off || 0), v: it.v + wordMid() - BAND / 2, rot: (it.rot || 0) + (low ? Math.PI : 0), low } : null; // no copy in the opening
   }).filter(Boolean);
 }
 
@@ -90,10 +93,10 @@ const gapsOf = (art) => art.items.flatMap((it) => {
 
 // --- drawing. c is set so that 1 unit = 1 mm, x = u, y = v (towards the outer edge).
 export function drawPattern(c, art, ink, u0, u1) {
-  const v0 = FLAT_V0, v1 = FLAT_V1;
+  const p = PATTERNS.find((x) => x.id === art.pattern?.id), own = way.wled && p?.wled, v0 = FLAT_V0, v1 = own?.wide ? wordTop() : artTop();
+  if (own?.inks) ink = own.inks.map((i) => ink[i]);
   c.fillStyle = ink[0];
   c.fillRect(u0 - 5, -5, u1 - u0 + 10, BAND + 10);
-  const p = PATTERNS.find((x) => x.id === art.pattern?.id);
   if (!p) return;
   c.save();
   c.beginPath();
@@ -102,15 +105,23 @@ export function drawPattern(c, art, ink, u0, u1) {
   p.draw({ c, u0, u1, v0, v1, W: v1 - v0, L: LEN, at: hourAt, has: hasHour, ink, gaps: p.quiet ? gapsOf(art) : [], layout: layoutOf(art), z: art.pattern.size, s: art.pattern.size * 0.62, seed: art.pattern.seed || 1 });
   c.restore();
 }
+// Where the light line of the WLED ring is closed: behind the words, and what a design puts right beside them.
+const BEHIND = 5;                    // mm on both sides of a word
+export function closedLine(art) {
+  if (!way.wled || line.through) return [];
+  if (!line.front) return [[0, LEN]];
+  const words = gapsOf({ items: art.items.filter((i) => i.text.trim()) }), wide = PATTERNS.find((x) => x.id === art.pattern?.id)?.wled?.wide;
+  return stretches((wide && !words.length ? wide.empty() : words).map(([u, w]) => { const pad = wide ? wide.pad(art.pattern.size) : BEHIND; return [u - w - pad, u + w + pad]; }));
+}
 // Is the art kept away from the words? The person decides (art.clear); otherwise busy designs do and calm ones do
 // not, they leave room by themselves.
-export const isClear = (art) => art.clear ?? !(PATTERNS.find((x) => x.id === art.pattern?.id)?.quiet ?? true);
+export const isClear = (art) => (!art.wled || art.front === false) && (art.clear ?? !(PATTERNS.find((x) => x.id === art.pattern?.id)?.quiet ?? true));
 function clearWord(c, it, ink, u0, u1) {
   const b = boxOf(it), R = Math.hypot(b.w, b.h) / 2;
   for (const q of copiesOf(it)) for (const o of [-LEN, 0, LEN]) {
     if (q.u + o + R + REACH < u0 || q.u + o - R - REACH > u1) continue;
     const W = halfOf(it, q.rot);
-    makeSpace(c, ink, [q.u + o - W, q.u + o + W], FLAT_V0, FLAT_V1, (m) => {
+    makeSpace(c, ink, [q.u + o - W, q.u + o + W], FLAT_V0, artTop(), (m) => {
       m.translate(q.u + o, q.v);
       m.rotate(q.rot);
       m.scale(1, -1);
@@ -133,7 +144,7 @@ export function drawItems(c, art, ink, u0, u1) {
 function onFlat(c, u0, u1, draw) {
   c.save();
   c.beginPath();
-  c.rect(u0 - 5, FLAT_V0, u1 - u0 + 10, FLAT_V1 - FLAT_V0);
+  c.rect(u0 - 5, FLAT_V0, u1 - u0 + 10, wordTop() - FLAT_V0);
   c.clip();
   draw();
   c.restore();
@@ -163,8 +174,9 @@ export function partsOf(it) {
 
 // The flat front of one part, px pixels per mm: the art without the words in pure colors, and the letters of each
 // color by themselves. Values 0 to 255 say how much of a pixel is covered.
-export function layersOf(art, k, px) {
-  const w = Math.round((lenOf(k) + 2 * PAD) * px), h = Math.floor((FLAT_V1 - FLAT_V0) * px), mid = midOf(k);
+// top: how far out, on the WLED ring the front is in two pieces.
+export function layersOf(art, k, px, top = artTop()) {
+  const w = Math.round((lenOf(k) + 2 * PAD) * px), h = Math.floor((top - FLAT_V0) * px), mid = midOf(k);
   work ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const u0 = mid - w / 2 / px, u1 = mid + w / 2 / px, sheet = (draw) => {
     work.canvas.width = w; work.canvas.height = h;
