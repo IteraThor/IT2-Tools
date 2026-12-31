@@ -9,7 +9,7 @@ import { MARKS } from "./marks.js";
 export const FLOWS = ["1.00", "1.01", "1.02", "1.03", "1.04", "1.05"];
 export const W = 62, H = 44;         // mm
 const ROUND = 4, GRID = 1e4;
-const THICK = [0.6, 0.38];            // whole layers: 3 of 0.2 mm; with the 0.2 nozzle 0.1 + 2 of 0.14 mm
+const THICK = [0.5, 0.38];            // whole layers: 0.1 + 2 of 0.2 mm; with the 0.2 nozzle 0.1 + 2 of 0.14 mm
 const AT = { x: 25, y: 40, dx: 68, dy: 52, columns: 3 }; // front left corner of the first block, and from block to block
 
 // --- the art, as seen when the print is turned over: x to the right, y up, in mm. ink 0 = the block itself.
@@ -34,7 +34,7 @@ export const inkFor = (ink, count) => (count > 3 ? ink : count > 2 ? [0, 1, 2, 1
 const within = (loops, x, y) => { let c = false; for (const l of loops) for (let i = 0, j = l.length - 1; i < l.length; j = i++) { const [ax, ay] = l[i], [bx, by] = l[j]; if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) c = !c; } return c; };
 const leaf = (c) => (c === 0 ? "" : c === 1 ? "8" : (c - 2).toString(16).toUpperCase() + "C"); // as in cut.js
 
-function block(flow, count, thick) {
+export function block(flow, count, thick) {
   const M = new Mesh2(2e6), shapes = artOf(flow), rim = outline(), n = rim.length;
   const add = (l) => { const v = l.map(([x, y]) => M.add(Math.round(x * GRID), Math.round(y * GRID))); return v; };
   const loops = [rim, ...shapes.flatMap((s) => s.loops)].map(add);
@@ -71,6 +71,6 @@ export function testFile(colors, tpl, fine = false) {
     "_rels/.rels": strToU8(RELS),
     "3D/3dmodel.model": strToU8(`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-${tpl.settings.version}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">IT2 first layer test</metadata><resources>${objects}</resources><build>${items}</build></model>`),
     "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${config}<plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="First layer test"/><metadata key="locked" value="false"/>${inst}</plate></config>`),
-    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine, 1), null, 1)),
+    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine, 1, null, true), null, 1)),
   }, { level: 6 });
 }

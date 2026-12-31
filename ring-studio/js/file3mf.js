@@ -16,7 +16,7 @@ export function plates() {
   const own = odd.length && kindOf(flip(odd[0])).startsWith("flat3"), [a, b] = [round.slice(0, half), round.slice(half)];
   return own ? [a, b, odd] : [[...a, ...odd.slice(0, 1)], [...b, ...odd.slice(1)]];
 }
-const TOWER = [205, 199], TOWER_FINE = [194, 196]; // prime tower, front left corner; with a 0.2 mm nozzle it is up to 54 mm wide
+const TOWER = [205, 199], TOWER_BIG = [194, 196]; // prime tower, front left corner; with a first layer of 0.1 mm it is up to 57 mm wide
 // n: number of the part; turn: around its middle, in degrees; x, y: where x = 0 and the front edge of its mesh go
 const placeOf = (list, n) => {
   const p = list.findIndex((l) => l.includes(n)), i = list[p].indexOf(n), kind = kindOf(flip(n)), x = BED / 2 - 0.4 + (p % 2) * STEP, y = -Math.floor(p / 2) * STEP;
@@ -39,7 +39,9 @@ export const RELS = `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns=
 export const TYPES = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>`;
 
 // first: flow of the first layer from the test in the Print Guide, null = not tested
-export function settingsFor(tpl, colors, fine, count, first = null) {
+// thin: with the 0.4 mm nozzle the first layer only 0.1 mm high and slow, the best of nine test prints against visible lines.
+// The 0.2 mm nozzle has a 0.1 mm first layer anyway. The WLED ring stays without: its snaps were tested with 0.2 mm.
+export function settingsFor(tpl, colors, fine, count, first = null, thin = false) {
   const n = colors.length, s = structuredClone(fine ? { ...tpl.settings, ...tpl.fine } : tpl.settings);
   for (const k of tpl.perFilament) s[k] = Array.from({ length: n }, () => s[k]).flat();
   s.filament_colour = colors.map((c) => c.toUpperCase());
@@ -55,9 +57,14 @@ export function settingsFor(tpl, colors, fine, count, first = null) {
     s.initial_layer_flow_ratio = String(first);
     s.different_settings_to_system[0] = [...s.different_settings_to_system[0].split(";").filter(Boolean), "initial_layer_flow_ratio"].sort().join(";"); // or Bambu Studio puts it back
   }
+  if (thin && !fine) {
+    s.initial_layer_print_height = "0.1";
+    for (const k of ["initial_layer_speed", "initial_layer_infill_speed"]) s[k] = s[k].map(() => "25");
+    s.different_settings_to_system[0] = [...s.different_settings_to_system[0].split(";").filter(Boolean), "initial_layer_print_height", "initial_layer_speed", "initial_layer_infill_speed"].sort().join(";");
+  }
   s.enable_prime_tower = n > 1 ? "1" : "0";
-  s.wipe_tower_x = Array.from({ length: count }, () => String((fine ? TOWER_FINE : TOWER)[0]));
-  s.wipe_tower_y = Array.from({ length: count }, () => String((fine ? TOWER_FINE : TOWER)[1]));
+  s.wipe_tower_x = Array.from({ length: count }, () => String((fine || thin ? TOWER_BIG : TOWER)[0]));
+  s.wipe_tower_y = Array.from({ length: count }, () => String((fine || thin ? TOWER_BIG : TOWER)[1]));
   return s;
 }
 // mm3 to purge when changing from one color to another: dark to light needs much more than light to dark.
@@ -100,6 +107,6 @@ export function build3mf(parts, colors, tpl, fine = false, title = "IT2 ring", f
     "_rels/.rels": strToU8(RELS),
     "3D/3dmodel.model": model,
     "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${objects}${plateXml}</config>`),
-    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine, list.length, first), null, 1)),
+    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine, list.length, first, true), null, 1)),
   }, { level: 6 });
 }

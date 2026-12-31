@@ -19,7 +19,7 @@ const LOOKS = [["Too little", "Dark gaps"], ["Right", "Closed, smooth"], ["Too m
   }).join("");
   return `<figure><svg viewBox="0 0 100 80" aria-hidden="true"><rect width="100" height="80" fill="${i ? "#ff5b1f" : "#3a1204"}" stroke="none"/>${lines}</svg><figcaption><b>${name}</b>${what}</figcaption></figure>`;
 }).join("");
-const HOURS = { 2: "50 minutes", 3: "55 minutes", 4: "1 hour" }; // sliced for the P1S; with the 0.2 nozzle 2 hours
+const HOURS = { 2: "1 hour", 3: "1 hour", 4: "1 hour 10 minutes" }; // sliced for the P1S; with the 0.2 nozzle 2 hours
 
 // box: the panel; colors(): filaments of the ring; fine(): 0.2 nozzle?; setFine: null = only the 0.4 nozzle;
 // download(blob, name); print(): open "Print it"; close(): close the panel
@@ -83,12 +83,11 @@ export function createGuide(box, { colors, fine, setFine, download, print, close
         ...(none || f ? [el("div", { className: "result", role: "status" }, ...(none ? again(none === "high") : [p(`${f.toFixed(2)} is saved`, "big"), p(`It now goes into every ring file for the ${nozzle()} mm nozzle. You do not have to set anything.`), go("Print my ring", print)]))] : [])];
     },
     tricks: () => [
-      p("<b>Your ring file already has these.</b> For other prints, set them in Bambu Studio. They close small gaps in the first layer."),
-      el("dl", {}, ...[["Wall generator", "Arachne"], ["Infill/Wall overlap", "40 %"], ["Line width, Initial layer", "0.4 mm"], ["Minimum wall width", "60 %"], ["Initial layer flow ratio", firstLayer(false)?.toFixed(2) || "your test"]].flatMap(([a, b]) => [el("dt", { textContent: a }), el("dd", { textContent: b })])),
+      p("<b>Your ring file already has these</b> (the WLED ring all but the first three). For other prints, set them in Bambu Studio. A thin, slow first layer hides the lines best, the rest closes small gaps."),
+      el("dl", {}, ...[["Layer height, Initial layer", "0.1 mm"], ["Speed, Initial layer", "25 mm/s"], ["Speed, Initial layer infill", "25 mm/s"], ["Wall generator", "Arachne"], ["Infill/Wall overlap", "40 %"], ["Line width, Initial layer", "0.4 mm"], ["Minimum wall width", "60 %"], ["Initial layer flow ratio", firstLayer(false)?.toFixed(2) || "your test"]].flatMap(([a, b]) => [el("dt", { textContent: a }), el("dd", { textContent: b })])),
       p("For the 0.4 mm nozzle. Some only show with “Develop mode” switched on in the Preferences."),
       p("<b>Worth a try</b>"),
       list("<b>Warm up the plate</b> for about ten minutes before a big print.",
-        "<b>Print the first layer slower.</b> Set the speeds of the initial layer to half.",
         "<b>Light colors look dirty?</b> Raise the Multiplier in “Flushing volumes” by 0.2.")],
     trouble: () => [["Gaps between the lines everywhere", "Too little plastic. Take the next higher block of the test. If 1.05 is not enough, calibrate the Flow Rate (step 2)."],
       ["Gaps only where two colors meet", "Keep the settings of the ring file, and calibrate the Flow Rate of every filament, not only the main color."],

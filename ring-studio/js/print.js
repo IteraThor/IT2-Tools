@@ -19,7 +19,7 @@ export function usedInks(art) {
 // how long the special parts take, as a share of a round ring; from sliced files
 const SHARE = { flat3r: 0.108, flat3l: 0.105, flat4r: 0.085, flat4l: 0.082, endr: 0.015, endl: 0.012, wider: 0.063, widel: 0.061 };
 // Changes of filament over all plates, and hours: fitted to seven sliced files (P1S, 0.2 mm, Arachne), within 0.2 hours.
-// An unpainted ring takes 11.5 hours; each change adds 3.3 minutes, each meter of outline of the art 2.4 minutes.
+// An unpainted ring takes 12 hours, half an hour of it for the slow first layer; each change adds 3.3 minutes, each meter of outline of the art 2.4 minutes.
 // fine = 0.2 mm nozzle, 0.14 mm layers: fitted to six sliced files, within 0.4 hours; about 50 hours.
 export function estimate(art, fine = false) {
   if (way.wled) return estimateWled(art);
@@ -44,7 +44,7 @@ export function estimate(art, fine = false) {
     }
     for (const b of layers) changes += [0, 1, 2, 3].filter((i) => b & (1 << i)).length - 1;
   }
-  return { changes, hours: fine ? 48.1 * size + changes * 0.071 + (edge / 2000) * 0.098 : 12.07 * size + changes * 0.037 + (edge / 2000) * 0.057 };
+  return { changes, hours: fine ? 48.1 * size + changes * 0.071 + (edge / 2000) * 0.098 : 12.57 * size + changes * 0.037 + (edge / 2000) * 0.057 };
 }
 
 function estimateWled(art) {
