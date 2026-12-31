@@ -7,7 +7,6 @@ Web tools for the [IT2](https://github.com/IteraThor/IT2-Documentation).
 | Tool | What it does |
 |---|---|
 | [Ring Studio](https://iterathor.github.io/IT2-Tools/ring-studio/) | Put your own words and colors on the light ring and download it ready to print in Bambu Studio |
-| [Print Guide](https://iterathor.github.io/IT2-Tools/guide/) | Step by step to a clean first layer: calibrate, print one small test, pick the best block |
 
 Everything runs in your browser, nothing is uploaded.
 

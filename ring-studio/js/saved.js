@@ -1,4 +1,4 @@
-// What the guide and Ring Studio know from each other, kept in this browser only.
+// What the print guide knows: steps done and the best block. Kept in this browser only.
 const KEY = "it2-guide";
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 export const saved = read();

@@ -30,11 +30,13 @@
     <button id="lamp" class="round" aria-pressed="false" aria-label="Turn off the room light" title="Room light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/></svg></button>
     </div>
     <button id="hide" class="solid" title="Only the ring (H)"><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/><path class="slash" d="M4.5 4.5l15 15"/></svg><span>Hide UI</span></button>
+    <button id="guide" class="solid" aria-expanded="false" aria-controls="guidebox" aria-label="Print guide" title="Print guide: steps to a clean first layer"><svg viewBox="0 0 24 24"><path d="M12 7c-2-1.7-4.6-2-8.5-2v13c3.9 0 6.5.3 8.5 2 2-1.7 4.6-2 8.5-2V5c-3.9 0-6.5.3-8.5 2ZM12 7v13"/></svg><span>Print guide</span></button>
     <button id="print" class="solid" aria-expanded="false" aria-controls="sheet">Print it</button>
   </div>
 </header>
 
 <section id="sheet" class="pop" hidden aria-label="Print it"></section>
+<section id="guidebox" class="pop" hidden aria-label="Print guide"></section>
 <section id="places" class="pop" hidden aria-label="Where the arms stand"></section>
 <section id="picker" class="pop" hidden aria-label="Filament color"></section>
 <section id="spot" class="pop" hidden aria-label="Position"></section>

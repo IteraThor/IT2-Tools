@@ -6,7 +6,8 @@ import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isCle
 import { PATTERNS, PALETTES, CALM } from "./patterns.js";
 import { OWN, isOwn, nameOf, addFont, dropFont, restoreFonts } from "./ownfonts.js";
 import { estimate, usedInks, makeFile } from "./print.js";
-import { firstLayer, keep } from "../../guide/saved.js";
+import { firstLayer } from "./saved.js";
+import { createGuide } from "./guide.js";
 import { plates } from "./file3mf.js";
 import { isClosed } from "./wled.js";
 
@@ -297,6 +298,7 @@ function theme() {
 function buttons() {
   $("undo").disabled = !past.length;
   $("redo").disabled = !future.length;
+  if (!$("guidebox").hidden) guide.draw(); // the test shows the colors of the ring
 }
 // the WLED ring has one color less: the clear filament takes its place
 const inksNow = () => (art.wled ? [1, 2] : [1, 2, 3]);
@@ -406,6 +408,7 @@ function closePops(keep) {
   if (keep !== "spot" && !$("spot").hidden) { $("spot").hidden = true; room(); }
   if (keep !== "places") { $("places").hidden = true; $("layout").setAttribute("aria-expanded", "false"); }
   if (keep !== "sheet") { $("sheet").hidden = true; $("print").setAttribute("aria-expanded", "false"); }
+  if (keep !== "guide") { $("guidebox").hidden = true; $("guide").setAttribute("aria-expanded", "false"); }
 }
 
 function setTool(t) {
@@ -1048,11 +1051,25 @@ grow.addEventListener("pointerdown", (e) => {
 
 // ---------------------------------------------------------------- print
 let busy = false;
-// the first layer is the front of the ring: the way to the test, or its result
-function firstNote(used, fine) {
+// the first layer is the front of the ring: the way to the guide, or the result of its test
+function firstNote(fine) {
   const f = firstLayer(fine);
-  keep({ colors: used.map((i) => art.colors[i]), fine });
-  return el("a", { className: "first", href: f ? "../guide/#pick" : "../guide/" }, el("b", { textContent: f ? `First layer ${f.toFixed(2)}` : "Get a clean front" }), el("span", { textContent: f ? "From your test, already in the file" : "Calibrate and print one small test first" }));
+  return el("button", { className: "first", onclick: () => openGuide(f ? "pick" : "") }, el("b", { textContent: f ? `First layer ${f.toFixed(2)}` : "Get a clean front" }), el("span", { textContent: f ? "From your test, already in the file" : "Calibrate and print one small test first" }));
+}
+const guide = createGuide($("guidebox"), {
+  colors: () => usedInks(art).map((i) => art.colors[i]),
+  fine: () => ui.fine && !art.wled,
+  setFine: () => (art.wled ? null : (f) => (ui.fine = f)),
+  download: (blob, name) => download(blob, name),
+  print: () => { closePops("sheet"); sheet(); },
+  close: () => { closePops(); $("guide").focus(); },
+});
+function openGuide(page) {
+  closePops("guide");
+  $("guidebox").hidden = false;
+  if ($("note").textContent.startsWith("Drag to")) $("note").classList.remove("on");
+  $("guide").setAttribute("aria-expanded", "true");
+  guide.open(page);
 }
 function sheet() {
   if (art.wled) return wledSheet();
@@ -1067,7 +1084,7 @@ function sheet() {
     el("p", { textContent: used.length > 1 ? "Load the filaments in this order:" : "One filament is all you need." }),
     el("ol", { className: "ams" }, ...used.map((i, n) => { const li = el("li", {}, el("i"), String(n + 1)); li.style.setProperty("--c", art.colors[i]); return li; })),
     el("p", { className: "cost", textContent: `About ${Math.round(now.hours)} hours for all plates, ${now.changes ? `${now.changes} color changes` : "no color changes"}.` }),
-    firstNote(used, ui.fine), go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
+    firstNote(ui.fine), go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
   box.hidden = false;
   $("print").setAttribute("aria-expanded", "true");
 }
@@ -1081,7 +1098,7 @@ function wledSheet() {
     el("p", { textContent: "For the 0.4 mm nozzle. Load the filaments in this order:" }),
     el("ol", { className: "ams" }, ...names.map((c, n) => { const li = el("li", { className: c === "clear" ? "clear" : "" }, el("i"), c === "clear" ? `${n + 1} Clear` : String(n + 1)); if (c !== "clear") li.style.setProperty("--c", c); return li; })),
     el("p", { className: "cost", textContent: `About ${Math.round(hours)} hours for all plates, ${changes} filament changes.` }),
-    firstNote(used, false), go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
+    firstNote(false), go, el("button", { className: "quiet", textContent: "Save a picture", onclick: snap }));
   box.hidden = false;
   $("print").setAttribute("aria-expanded", "true");
 }
@@ -1156,6 +1173,7 @@ function stir() {
 for (const e of ["pointermove", "pointerdown", "keydown"]) addEventListener(e, () => bare && stir(), true);
 $("hide").onclick = () => { hideUi(!bare); $("hide").blur(); };
 $("lamp").onclick = () => { ui.night = !ui.night; view.setNight(ui.night); theme(); store(); };
+$("guide").onclick = () => ($("guidebox").hidden ? openGuide(guide.page) : closePops());
 $("print").onclick = () => { if ($("sheet").hidden) { closePops("sheet"); sheet(); } else closePops(); };
 addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && document.activeElement.type !== "range", mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
@@ -1194,6 +1212,7 @@ async function start() {
   tray();
   kinds();
   buttons();
-  requestAnimationFrame(() => requestAnimationFrame(() => { $("cover").classList.add("gone"); hint(true); }));
+  if (location.hash === "#guide") openGuide();
+  requestAnimationFrame(() => requestAnimationFrame(() => { $("cover").classList.add("gone"); hint($("guidebox").hidden); }));
 }
 start().catch((e) => { console.error(e); $("cover").textContent = "The 3D view could not start. Please try another browser."; });

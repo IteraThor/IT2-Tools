@@ -1,10 +1,10 @@
 // The first layer test: six flat blocks on one plate, all the same except for the flow of their first layer.
 // Same print settings as the ring of Ring Studio. The colorful side lies on the bed, like the front of the ring.
 
-import { zipSync, strToU8 } from "../ring-studio/vendor/fflate.module.js";
-import { settingsFor, RELS, TYPES, num } from "../ring-studio/js/file3mf.js";
-import { Mesh2 } from "../ring-studio/js/cdt.js";
-import { MARKS } from "../ring-studio/js/marks.js";
+import { zipSync, strToU8 } from "../vendor/fflate.module.js";
+import { settingsFor, RELS, TYPES, num } from "./file3mf.js";
+import { Mesh2 } from "./cdt.js";
+import { MARKS } from "./marks.js";
 
 export const FLOWS = ["1.00", "1.01", "1.02", "1.03", "1.04", "1.05"];
 export const W = 62, H = 44;         // mm

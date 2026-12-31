@@ -29,7 +29,8 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 - The black surround in the scene is only for the look: 452 mm inside, 666 mm outside, 50 mm high, flush with the face of the board. These sizes are assumed.
 - Export: 9 to 12 parts on 2 plates (3 for the flat top with 3 arms, its two halves lie across a plate of their own) as a Bambu Studio project, with the settings of the published ring and Arachne walls. The flat front is cut into triangles along the outlines, one filament each; the shape does not change. Areas thinner than one printed line (0.42 mm, half of that for the 0.2 nozzle) join their neighbor and needle tips are rounded a little: the slicer would leave them empty.
 - Few gaps in the first layer: wall overlap 40 % (was 15), first layer line 0.4 mm (was 0.5), thinnest wall line 60 % of the nozzle (was 85). With the 0.2 nozzle the line stays 0.25 mm. (Painting like the slicer's brush left 0.2 mm steps on slanted edges.)
-- First layer flow: the value picked in the [Print Guide](../guide/) (`../guide/saved.js`, kept in the browser, one for each nozzle) goes into the file as `initial_layer_flow_ratio`. The back halves of the WLED ring stay at 1.
+- "Print guide" (book button, `js/guide.js`): four steps to a clean first layer, tricks and fixes. Its test print is six blocks with a first layer flow of 1.00 to 1.05, in the colors of the ring and with its settings (`js/firsttest.js`). `#guide` in the address opens it.
+- First layer flow: the value picked there (`js/saved.js`, kept in the browser, one for each nozzle) goes into the file as `initial_layer_flow_ratio`. The back halves of the WLED ring stay at 1.
 
 | File | What |
 |---|---|
@@ -46,6 +47,7 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 | `js/view.js` | 3D scene |
 | `js/cut.js`, `js/cdt.js` | Cut the front of a part along the outlines of the art |
 | `js/file3mf.js`, `js/print.js` | Print file, time estimate |
+| `js/guide.js`, `js/firsttest.js`, `js/saved.js` | Print guide, its test print, what it remembers |
 | `model/` | Ring parts, traced light, print settings |
 | `tools/` | Make `model/` again: `make_ring.py`, `make_special.py` (parts of the flat and open rings, from their print files), `make_wled.py` (WLED ring, from its print files), `meshes.py` (used by both), `board.py`, `digits.py` (numbers of the board, used by `bake.py`), `bake.py` (Blender; once for each light and layout), `pack.py` (once for each layout); `seam.py` measures the joints; `marks.py` digits; `nozzle.py` settings for the 0.2 mm nozzle |
 

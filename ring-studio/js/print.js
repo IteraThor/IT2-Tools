@@ -7,7 +7,7 @@ import { engrave, INSIDE } from "./engrave.js";
 import { build3mf, plates } from "./file3mf.js";
 import { buildWled, wledPlates } from "./wled3mf.js";
 import { lineMesh, piecesOf, isClosed } from "./wled.js";
-import { firstLayer } from "../../guide/saved.js";
+import { firstLayer } from "./saved.js";
 
 const rough = (art, k) => labelsOf(art, k, 2);
 // filaments that are really on the ring; the ring's own color always is
