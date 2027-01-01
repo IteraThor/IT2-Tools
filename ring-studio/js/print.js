@@ -101,7 +101,7 @@ async function makeWled(art, progress) {
     const { mesh, codes } = cutPart(engrave(front, engraved(n), kind, insideOf(kind, front.at)), art, k, slot, false, { top: /^w(end|wide)/.test(kind) ? FLAT_V1 : lineLow(), touches });
     const solids = [{ name: "Front", mesh, codes }];
     for (const b of piecesOf(closed, k)) {
-      const m = lineMesh(k, b.a, b.b);
+      const m = lineMesh(k, b.a, b.b, b.closed);
       if (b.closed) solids.push({ name: "Light line, closed", ...cutPart(m, art, k, slot, false, { top: FLAT_V0 + LINE_OUT - FLAT_IN, touches }) });
       else solids.push({ name: "Light line", mesh: m, clear: true });
     }

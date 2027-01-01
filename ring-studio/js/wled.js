@@ -5,25 +5,30 @@
 import { FLAT_IN, LEN, R0, corners, joints, line, lineEnd, lineStart, toBed, way } from "./ring.js";
 
 const LINE = [[358.6, 0], [361.6, 0], [361.6, 1.4], [362.2, 1.4], [362.2, 2], [357.9, 2], [357.9, 1.4], [358.6, 1.4]]; // radius, height above the bed; a wider foot holds it
+const CAP = [[0, 1, 2], [0, 2, 7], [7, 2, 3], [7, 3, 4], [7, 4, 5], [7, 5, 6]]; // its ends, a T on its head
+// Closed it has the color of its neighbors and reaches INTO mm into them, or the slicer sees a hair of air along the border and
+// prints walls there, lines in the front. Only from LOW mm on: the face itself ends where the face of the front begins.
+const INTO = 0.03, LOW = 0.04;
+const CLOSED = [[358.6, 0], [361.6, 0], [361.6 + INTO, LOW], [361.6 + INTO, 1.4 - INTO], [362.2 + INTO, 1.4 - INTO], [362.2 + INTO, 2], [357.9 - INTO, 2], [357.9 - INTO, 1.4 - INTO], [358.6 - INTO, 1.4 - INTO], [358.6 - INTO, LOW]];
+const CLOSED_CAP = [[0, 1, 2], [0, 2, 9], [9, 2, 3], [9, 3, 8], [3, 4, 5], [8, 3, 5], [8, 5, 6], [8, 6, 7]];
 const GAP = 0.05;                    // mm the line stays away from a seam
 const RAD = Math.PI / 180, STEP = 0.5 * RAD, BEND = 1.5 * RAD; // the arcs are off by 0.0035 mm at most, also in the corners of a flat top
 const SEAM_NEAR = 5, DASH = 12;      // mm: a closed stretch that ends so near to a seam goes on to it; shorter pieces of light between two are closed too
 const TIP_NEAR = DASH + 13;          // the same from the very end of an open ring, its round end is 12.4 mm
 export const MOST = 32;              // closed stretches at most, the picture has room for that many
 
-// the line along the places us; at(u, r) = where a point is on the bed; ga, gb = mm it starts later and ends earlier
-function sweep(us, at, ga, gb) {
-  const pos = [], tri = [], m = LINE.length, n = us.length - 1;
+// the line along the places us; at(u, r) = where a point is on the bed; ga, gb = mm it starts later and ends earlier;
+// ia, ib = mm it reaches further there above the face
+function sweep(us, at, ga, gb, shape = LINE, cap = CAP, ia = 0, ib = 0) {
+  const pos = [], tri = [], m = shape.length, n = us.length - 1;
   us.forEach((u, i) => {
-    const [ax, ay] = at(u, 359), [bx, by] = at(u, 360), s = i === 0 ? ga : i === n ? -gb : 0; // clockwise is to the left of outwards
-    for (const [r, z] of LINE) { const [x, y] = at(u, r); pos.push(x - (by - ay) * s, y + (bx - ax) * s, z); }
+    const [ax, ay] = at(u, 359), [bx, by] = at(u, 360); // clockwise is to the left of outwards
+    for (const [r, z] of shape) { const [x, y] = at(u, r), s = i === 0 ? ga - (z && ia) : i === n ? (z && ib) - gb : 0; pos.push(x - (by - ay) * s, y + (bx - ax) * s, z); }
   });
   for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
     const p = i * m + j, q = i * m + ((j + 1) % m);
     tri.push(p, q + m, q, p, p + m, q + m);
   }
-  // both ends: the profile is a T on its head
-  const cap = [[0, 1, 2], [0, 2, 7], [7, 2, 3], [7, 3, 4], [7, 4, 5], [7, 5, 6]];
   for (const [x, y, z] of cap) { tri.push(x, y, z); tri.push(n * m + x, n * m + z, n * m + y); }
   return { pos: new Float32Array(pos), tri: new Uint32Array(tri) };
 }
@@ -31,14 +36,17 @@ const split = (a, b, step) => { const n = Math.max(1, Math.ceil((b - a) / step -
 // a whole round part, long mm
 export const roundLine = (long, R) => sweep([...split(-long / 2, long / 2, STEP * R), long / 2], (u, r) => [-r * Math.sin(u / R), r * Math.cos(u / R)], GAP, GAP);
 // the line of part k from a to b (mm along the strip); at a seam it stays a trace away from it
-export function lineMesh(k, a, b) {
+export function lineMesh(k, a, b, closed = false) {
   const bends = [-LEN, 0, LEN].flatMap((o) => corners().map(([p, q]) => [p + o, q + o])), at = (u, r) => toBed(k, u, r - FLAT_IN), us = [], L = way.parts[k];
   const cuts = [a, ...bends.flat().filter((u) => u > a + 0.01 && u < b - 0.01).sort((p, q) => p - q), b];
   for (let i = 1; i < cuts.length; i++) {
     const m = (cuts[i - 1] + cuts[i]) / 2, bend = bends.some(([p, q]) => m > p && m < q), flat = way.shape === "flat" && !bend && Math.abs(m - LEN * Math.round(m / LEN)) < way.cx;
     us.push(...(flat ? [cuts[i - 1]] : split(cuts[i - 1], cuts[i], bend ? BEND * way.q : STEP * R0)));
   }
-  return sweep([...us, b], at, a === L.a ? GAP : 0, b === L.b ? GAP : 0);
+  const ga = a === L.a ? GAP : 0, gb = b === L.b ? GAP : 0;
+  if (!closed) return sweep([...us, b], at, ga, gb);
+  // on an open ring the front goes on around its end, the closed line reaches into it there too
+  return sweep([...us, b], at, ga, gb, CLOSED, CLOSED_CAP, !ga && a === lineStart(k) ? INTO : 0, !gb && b === lineEnd(k) ? INTO : 0);
 }
 
 // Where the line is closed, from the room the words need: [[from, to]], sorted, from in 0..LEN, to can be beyond LEN.
