@@ -101,14 +101,14 @@ function check() {                   // what the printer may lose
 function hidden() {                  // an item that lies fully in others at least as deep
   return layers.some((a, i) => { const others = layers.filter((b, j) => j !== i && b.height <= a.height); if (!others.length) return false; for (let q = 0; q < a.mask.length; q += 7) if (a.mask[q] > 127.5 && !others.some((b) => b.mask[q] > 127.5)) return false; return true; });
 }
-let standing = "";
-async function changeHead(first) {
+let stood = false;                   // the view is set once; after that it stays as it is, also for another size
+async function changeHead() {
   const { size: s, kind } = state;
   try {
     const h = await loadHead(s, kind);
     if (s !== state.size || kind !== state.kind) return;
-    head = h; view.setHead(h, s); if (first || s !== standing) view.stand(front, true);
-    standing = s;
+    head = h; view.setHead(h, s); if (!stood) view.stand(front, true);
+    stood = true;
     render();
   } catch (e) { console.error(e); note("The head could not be loaded. Check your connection and try again."); }
 }
@@ -357,6 +357,6 @@ await restore();
 for (const i of state.items) if (isOwn(i.font) && !OWN.includes(i.font)) i.font = FONTS[0];
 view.setColor(state.color);
 last = JSON.stringify(state); steps(); bars(); tray();
-await Promise.all([changeHead(true), view.loadSetup().catch((e) => console.error(e))]); // without the setup it works as well
+await Promise.all([changeHead(), view.loadSetup().catch((e) => console.error(e))]); // without the setup it works as well
 await refresh();
 $("cover").classList.add("gone");
