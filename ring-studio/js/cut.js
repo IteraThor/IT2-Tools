@@ -26,8 +26,8 @@ const Y0 = 345;
 const leaf = (c) => (c === 0 ? "" : c === 1 ? "8" : (c - 2).toString(16).toUpperCase() + "C");
 
 // --- 1 and 2: outlines
-function trace(art, k, tol, round, top) {
-  const { data, words, w, h } = layersOf(art, k, PX, top), n = w * h, S = [0, 1, 2, 3].map(() => new Float32Array(n));
+function trace(art, k, tol, round, top, lit) {
+  const { data, words, w, h } = layersOf(art, k, PX, top, lit), n = w * h, S = [0, 1, 2, 3].map(() => new Float32Array(n));
   for (let i = 0; i < n; i++) { const r = data[4 * i], g = data[4 * i + 1], b = data[4 * i + 2]; S[0][i] = Math.max(0, 255 - r - g - b); S[1][i] = r; S[2][i] = g; S[3][i] = b; }
   for (const { c, d } of words) S[4 + c] = Float32Array.from({ length: n }, (_, i) => d[4 * i]);
   const inks = words.map((q) => 4 + q.c);
@@ -142,13 +142,13 @@ function frontOf(mesh) {
 }
 
 // top: how far out the art goes on this mesh (the front of the WLED ring is in two pieces); touches(x, y): is this point on the
-// edge to the other piece? Art narrower than a line may go on there, so it stays.
+// edge to the other piece? Art narrower than a line may go on there, so it stays. lit: cut out the backlit letters instead.
 // mesh: the part; slot: filament number of each ink. Returns the new mesh and one color code per triangle.
-export function cutPart(mesh, art, k, slot, fine = false, { top = artTop(), touches = null } = {}) {
-  for (const t of TRIES) try { return cut(mesh, art, k, slot, ...t, fine ? THIN / 2 : THIN, top, touches); } catch (e) { if (t === TRIES.at(-1)) throw e; }
+export function cutPart(mesh, art, k, slot, fine = false, { top = artTop(), touches = null, lit = false } = {}) {
+  for (const t of TRIES) try { return cut(mesh, art, k, slot, ...t, fine ? THIN / 2 : THIN, top, touches, lit); } catch (e) { if (t === TRIES.at(-1)) throw e; }
 }
-function cut(mesh, art, k, slot, tol, move, thin, top, touches) {
-  const t = trace(art, k, tol, (thin / THIN) * ROUND, top), f = frontOf(mesh), paint = (c) => leaf(slot[c & 3]);
+function cut(mesh, art, k, slot, tol, move, thin, top, touches, lit) {
+  const t = trace(art, k, tol, (thin / THIN) * ROUND, top, lit), f = frontOf(mesh), paint = (c) => leaf(slot[c & 3]);
   if (t.one !== undefined) {
     const tri = [...f.rest, ...f.flat].flat();
     return { mesh: { pos: mesh.pos, tri }, codes: [...f.rest.map(() => ""), ...f.flat.map(() => paint(t.one))] };

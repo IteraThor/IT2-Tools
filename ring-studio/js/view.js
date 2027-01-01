@@ -2,8 +2,9 @@
 // reflections are worked out live. Directions: x right, y up, z out of the wall, mm, ring axis at 0.
 
 import * as THREE from "../vendor/three.module.js";
-import { BAND, CURVE, FLAT, R0, LEN, PARTS, arms, way, within, loadParts, parts, midOf, lenOf, partAt, partList, kindOf, placeOf, outOf, wayAt, wayFrom, fromAngle, fromV, sceneOf, LINE_IN, LINE_OUT } from "./ring.js";
+import { BAND, CURVE, FLAT, R0, LEN, PARTS, arms, way, within, loadParts, parts, midOf, lenOf, partAt, partList, kindOf, placeOf, outOf, wayAt, wayFrom, fromAngle, fromV, sceneOf, line, FLAT_IN, LINE_IN, LINE_OUT } from "./ring.js";
 import { MOST } from "./wled.js";
+import { fillers } from "./lit.js";
 import { gunzipSync } from "../vendor/fflate.module.js";
 
 export const TEX_PAD = 1;           // mm of picture beyond the front, on all sides
@@ -407,10 +408,12 @@ export async function createView(canvas, base) {
         ${special ? "float rr, uu, th, cap, lead; vec2 rad; find(vP.xy, uu, rr, rad, th, cap, lead);" : "float rr = length(vP.xy), dl = atan(-vP.x, vP.y), uu = dl * R0; vec2 rad = vP.xy / rr;"}
         place(rr, vP.z, vv, front, nrz);
         vec3 face = normalize(cross(dFdx(vP), dFdy(vP)));
+        bool rim = !front && vP.z < 9.92 && rr > 362.0 && (abs(dot(face.xy, rad)) > 0.25 || abs(face.z) > 0.7); // the edge behind backlit words, nearly flat
         vec3 bodyC = uBody;
         ${special ? `float vp = cap > 0.5 ? CV + length(vec2(-vP.x - uAt.x, vP.y + uAt.y)) - 345.45 : vv;` : "float vp = vv;"} // on a round end the art runs on straight
         vec2 puv = vec2((uu + uHalf + PAD) / (2.0 * (uHalf + PAD)), (vp + PAD) / (BAND + 2.0 * PAD));
-        vec3 paintC = texture2D(tPaint, puv).rgb;
+        vec4 paint4 = texture2D(tPaint, puv);
+        vec3 paintC = paint4.rgb;
         ${special ? "if (cap > 0.5 && vP.z > 0.03) paintC = bodyC;" : ""}
         diffuseColor.rgb = front ? paintC : bodyC;
         ${!wled || back ? "" : `{ glowC = glowAt(${special ? "glowA" : "(uu + uMid) / R0"}); // the light: a line in the front, closed behind words, and the band around the outside
@@ -418,6 +421,7 @@ export async function createView(canvas, base) {
           if (front && vP.z < 0.03${special ? " && cap < 0.5" : ""}) {
             clearAt = smoothstep(${LINE_IN.toFixed(1)} - wr * 0.5, ${LINE_IN.toFixed(1)} + wr * 0.5, rr) * (1.0 - smoothstep(${LINE_OUT.toFixed(1)} - wr * 0.5, ${LINE_OUT.toFixed(1)} + wr * 0.5, rr));
             for (int i = 0; i < ${MOST}; i++) if (uShut[i].y > 0.0) clearAt *= smoothstep(uShut[i].y - wu * 0.5, uShut[i].y + wu * 0.5, abs(mod(uu + uMid - uShut[i].x + ${(LEN / 2).toFixed(4)}, ${LEN.toFixed(4)}) - ${(LEN / 2).toFixed(4)}));
+            clearAt = max(clearAt, 1.0 - paint4.a); // backlit letters are holes in the picture
           } else if (rr > 365.5 && vP.z > 11.4 && vP.z < 16.4${special ? " && cap < 0.5" : ""}) clearAt = uSide;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5) * (1.0 - 0.85 * min(1.0, max(glowC.r, max(glowC.g, glowC.b)))), clearAt);
         }`}
@@ -425,7 +429,7 @@ export async function createView(canvas, base) {
         // (the joints are cut a trace off the radius, measured with tools/seam.py)
         float off = !front ? 0.0 : vv < CV ? mix(0.26, 0.22, vv / CV) : vv < CV + FLAT ? mix(0.22, 0.04, (vv - CV) / FLAT) : mix(0.04, 0.0, (vv - CV - FLAT) / CV);
         float gap = uHalf - abs(uu - off) + (uu < 0.0 ? 1.0 - uSeam.x : 1.0 - uSeam.y) * 99.0, fw = fwidth(uu) + 1e-4;
-        bool side = front || rr > 366.0;
+        bool side = front || rim || rr > 366.0;
         float seam = side ? clamp((0.16 + fw * 0.5 - gap) / fw, 0.0, 1.0) * min(1.0, 0.32 / fw) : 0.0;
         diffuseColor.rgb *= 1.0 - 0.8 * seam * (1.0 - uOpen);`,
       normal: /* glsl */ `
@@ -449,9 +453,10 @@ export async function createView(canvas, base) {
       light: /* glsl */ `
         ${special ? "" : "float th = dl / 6.2831853 + uClock + 0.5 / 768.0;"} float row;
         if (front) row = vv < CV ? 3.0 + 12.0 * vv / CV : vv < CV + FLAT ? 15.0 + 12.0 * (vv - CV) / FLAT : 27.0 + 12.0 * (vv - CV - FLAT) / CV;
+        else if (rim) row = mix(39.0, 27.0, abs(face.z));
         else row = rr > 360.0 ? 39.0 + 8.0 * (vP.z - 9.9) / 17.55 : 3.0 - 3.0 * (vP.z - 9.9) / 1.35;
         vec2 lq = vec2(th, (clamp(row, 0.0, 47.0) + 0.5) / 48.0);
-        if (front || rr > 366.0 || (rr < 341.5 && vP.z < 11.3)) {
+        if (front || rim || rr > 366.0 || (rr < 341.5 && vP.z < 11.3)) {
           // the edge between flat and curve must stay an edge: do not mix across it
           baked = ringLight(texture2D(tRoom, lq).rgb, texture2D(tLed, lq).rgb);
           ${special && way.tip ? `if (cap > 0.5 && front) { // around the round end from the light of the outer to that of the inner side
@@ -587,12 +592,13 @@ export async function createView(canvas, base) {
   };
 
   // --- place on the ring <-> place on the screen
+  const across = (v) => (line.lit && v > BAND - CURVE && v < CURVE + 21 ? { ...fromV(CURVE + 1), r: FLAT_IN + v - CURVE } : fromV(Math.min(BAND, Math.max(0, v)))); // behind backlit words the face is flat further out
   const point = (u, v, lift = 0) => {
-    const w = wayAt(u), p = fromV(Math.min(BAND, Math.max(0, v))), d = p.r - R0 + p.nr * lift, o = cam.open * OUT, [x, y] = o ? outOf(partAt(u)) : [0, 0];
+    const w = wayAt(u), p = across(v), d = p.r - R0 + p.nr * lift, o = cam.open * OUT, [x, y] = o ? outOf(partAt(u)) : [0, 0];
     return new THREE.Vector3(w.x + d * w.nx + o * x, w.y + d * w.ny + o * y, FRONT_Z - p.z - p.nz * lift);
   };
   const normalAt = (u, v) => {
-    const w = wayAt(u), p = fromV(Math.min(BAND, Math.max(0, v)));
+    const w = wayAt(u), p = across(v);
     return new THREE.Vector3(p.nr * w.nx, p.nr * w.ny, -p.nz);
   };
   const ray = new THREE.Raycaster(), tmp = new THREE.Vector2();
@@ -754,6 +760,23 @@ export async function createView(canvas, base) {
     // light of the WLED ring: a color (null = aurora), and whether it shines outwards too
     setGlow: (hex, side) => { U.uAurora.value = hex ? 0 : 1; if (hex) U.uLight.value.set(hex); U.uSide.value = side ? 1 : 0; wake(); },
     setClosed: (list) => { U.uShut.value.forEach((v, i) => (list[i] ? v.set((list[i][0] + list[i][1]) / 2, (list[i][1] - list[i][0]) / 2 + (list[i][1] - list[i][0] >= LEN ? 5 : 0)) : v.set(0, -1))); wake(); },
+    // backlit words: the flat face behind them, [[from, to]] along the ring
+    setLit: (areas) => {
+      const key = JSON.stringify(areas);
+      if (now.name !== arms || (now.lit || "[]") === key) return;
+      now.lit = key;
+      for (const p of now.pieces) {
+        for (const c of [...p.m.children]) { p.m.remove(c); c.geometry.dispose(); }
+        for (const f of fillers(areas, p.k)) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute("position", new THREE.BufferAttribute(f.pos, 3));
+          g.setIndex(new THREE.BufferAttribute(f.tri, 1));
+          g.computeVertexNormals();
+          p.m.add(new THREE.Mesh(g, p.m.material));
+        }
+      }
+      wake();
+    },
     glowArms: (on) => { if (armGlow.value !== +on) { armGlow.value = +on; wake(); } },
     setNight: (on, now = false) => {
       lampGoal = on ? night : day;

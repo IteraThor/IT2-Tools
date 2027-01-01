@@ -2,7 +2,8 @@ import { createView, TEX_PAD } from "./view.js";
 import { LEN, isEnd, lenOf, startOf, setArms, within, way, partList, layoutOf, legNames, kindOf, onJoint, hourAt, clockAt, later, hasHour, angleAt, turnAt, fromAngle, wayAt, ARMS, BAND, FLAT_V0, FLAT_V1, line, artTop, wordTop, wordMid, sceneOf } from "./ring.js";
 import { fitWord, fitSeams, forgetFits } from "./fit.js";
 import { seatsFor, makeRoom, isHidden, placesFor, repeatFor } from "./seats.js";
-import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isClear, partsOf, lineOf, forgetFonts, closedLine } from "./art.js";
+import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isClear, partsOf, lineOf, forgetFonts, closedLine, litAreas } from "./art.js";
+import { LIT_MOST, onArm } from "./lit.js";
 import { PATTERNS, PALETTES, CALM } from "./patterns.js";
 import { OWN, isOwn, nameOf, addFont, dropFont, restoreFonts } from "./ownfonts.js";
 import { estimate, usedInks, makeFile } from "./print.js";
@@ -44,7 +45,7 @@ const design = (id) => PATTERNS.find((p) => p.id === id);
 const clockOf = (it, a) => it.clock ?? seatsFor(layoutOf(a), [it.hour])(it.hour).clock;
 const spotOf = (it, a) => hourAt(it.hour === undefined ? it.at : clockOf(it, a));
 // puts them there; true when something moved
-const setLine = (a) => { line.front = a.front !== false; line.through = !!(a.wled && a.line && line.front); };
+const setLine = (a) => { line.front = a.front !== false; line.lit = !!(a.wled && a.lit); line.through = !!(a.wled && a.line && line.front && !a.lit); };
 const seat = (a = art) => { setLine(art); return seatIn(a); };
 const seatIn = (a) => within(layoutOf(a), () => seatNow(a));
 function seatNow(a) {
@@ -109,6 +110,7 @@ const spotsOf = (a, id) => within(layoutOf(a), () => (id === "own" ? ownSpots(a.
 const snapshot = () => JSON.stringify(art);
 
 // one step for undo; call after a change is complete
+let armNote = false;                 // said once, until no backlit word is on an arm any more
 function commit() {
   const many = art.plan?.id === "repeat" && art.items.find((i) => i.slot === 0 && !i.free && i.text.trim());
   if (many) Object.assign(many, within(layoutOf(art), () => repeatFor(many))); // a longer word repeats less often
@@ -121,6 +123,9 @@ function commit() {
   saved = now;
   store();
   buttons();
+  const on = onArm(litAreas(art));
+  if (on && !armNote) say("A camera arm covers this spot, and the letters stay darker at the outer edge there.", 6000);
+  armNote = on;
 }
 function travel(from, to) {
   if (!from.length) return;
@@ -188,7 +193,7 @@ function repaint(parts) {
     todo.clear();
     patternDirty = false;
     view.setBody(shown().colors[0]);
-    if (way.wled) { view.setClosed(closedLine(shown())); view.setGlow(art.glow || null, sideOn()); }
+    if (way.wled) { view.setClosed(closedLine(shown())); view.setLit(litAreas(shown())); view.setGlow(art.glow || null, sideOn()); }
     view.setArms(art.armColor || shown().colors[0]); // like the ring, until somebody picks a color for them
     view.setLength(art.armSize || "medium");
   });
@@ -344,14 +349,14 @@ const inksNow = () => (art.wled ? [1, 2] : [1, 2, 3]);
 function spools() {
   const names = ["Ring", "Color 1", "Color 2", "Color 3"];
   $("spools").replaceChildren(...art.colors.slice(0, inksNow().length + 1).map((c, i) => el("button", {
-    title: names[i], "aria-label": `${names[i]}, ${c}`, "aria-pressed": String(ui.color === i && selected()?.type === "text"),
+    title: names[i], "aria-label": `${names[i]}, ${c}`, "aria-pressed": String(ui.color === i && selected()?.type === "text" && !line.lit),
     innerHTML: `<svg viewBox="0 0 40 40"><circle class="on" cx="20" cy="20" r="21.5"/><circle cx="20" cy="20" r="17.5" fill="${c}" stroke="none"/>${[16, 14.4, 12.8, 11.2, 9.6].map((r) => `<circle class="wind" cx="20" cy="20" r="${r}"/>`).join("")}<circle class="edge" cx="20" cy="20" r="17.5"/><circle class="hub" cx="20" cy="20" r="6.5"/><path d="M20 20V15.5M20 20l3.9 2.2M20 20l-3.9 2.2" stroke-width="1.6"/></svg>`,
     onclick: (e) => tapSpool(i, e.currentTarget),
   })), ...(art.wled ? [el("button", { className: "glow", title: "Light", "aria-label": `Light, ${[frontOn() && "front", sideOn() && "outside"].filter(Boolean).join(" and ")}, ${art.glow || "aurora"}`, innerHTML: `<svg viewBox="0 0 40 40">${art.glow ? "" : `<linearGradient id="aurora" x2="1" y2="1">${AURORA.slice(0, 4).map((c, i) => `<stop offset="${0.12 + i * 0.25}" stop-color="${c}"/>`).join("")}</linearGradient>`}<circle cx="20" cy="20" r="12" fill="none" stroke="${frontOn() ? art.glow || "url(#aurora)" : "#8a8d90"}" stroke-width="${frontOn() ? 5 : 2}"/>${sideOn() ? `<circle cx="20" cy="20" r="17.5" fill="none" stroke="${art.glow || "url(#aurora)"}" stroke-width="4" opacity=".35"/>` : ""}</svg>`, onclick: openGlow })] : []));
   theme();
 }
 function tapSpool(i) {
-  const s = selected(), takes = s && s.type === "text";
+  const s = selected(), takes = s && s.type === "text" && !line.lit; // backlit words have the color of the light
   if (takes && ui.color !== i) {
     ui.color = i;
     if (s) { change(s, { color: i }); commit(); }
@@ -470,7 +475,7 @@ function markTools() {
 // ---------------------------------------------------------------- the open tool
 // size of these words, height of a capital letter in mm; several keep their proportions
 function sizeSlider(list) {
-  const from = list.map((i) => i.size), r = el("input", { type: "range", min: 4, max: 15, step: 0.25, value: from[0], "aria-label": "Text size", title: "Text size" });
+  const from = list.map((i) => (line.lit ? Math.min(i.size, LIT_MOST) : i.size)), r = el("input", { type: "range", min: 4, max: line.lit ? LIT_MOST : 15, step: line.lit ? 0.1 : 0.25, value: from[0], "aria-label": "Text size", title: "Text size" });
   r.oninput = () => { list.forEach((i, n) => change(i, { size: clamp((from[n] * r.value) / from[0], 3, 60) })); view.wake(); };
   r.onchange = commit;
   return el("div", { className: "size" }, el("span", { className: "tag", textContent: "Size" }), r);
@@ -481,6 +486,15 @@ const NEXT = '<path d="M5 12h14M13 6l6 6-6 6"/>', BACK = '<path d="M19 12H5M11 6
 // the font is the same for all words
 const allWords = (props) => { for (const i of art.items) if (i.type === "text") Object.assign(i, props); Object.assign(art, props); repaintAll(); commit(); tray(); openFonts(); };
 const fontNow = () => (selected() || wordsAround()[0])?.font || "Righteous";
+// WLED ring: letters printed in clear that the color strip lights from behind (js/lit.js); for all words at once
+function setLit(on) {
+  if (on) art.lit = true; else delete art.lit;
+  repaintAll();
+  commit();
+  spools();
+  tray();
+  if (on && !armNote) say("The letters are printed in clear, the color strip lights them.");
+}
 function isolate(on) { delete art.clear; if (isClear(art) !== on) art.clear = on; repaintAll(); commit(); }
 function fontButton() {
   const f = fontNow(), b = el("button", { id: "fontbutton", className: "pill", title: "Choose a font", innerHTML: `Font<b></b>${icon('<path d="m7 14 5-5 5 5"/>')}`, onclick: () => ($("fonts").hidden ? openFonts() : closePops()) });
@@ -516,7 +530,7 @@ function openSpot(it) {
   const after = () => { show(); goTo(it); };
   // right, up: mm as the word reads
   const nudge = (right, up) => {
-    const q = copyOf(it), c = Math.cos(q.rot), s = Math.sin(q.rot), room = Math.max(0, (wordTop() - FLAT_V0 - boxOf(it).h) / 2), v = it.v + right * s + up * c;
+    const q = copyOf(it), c = Math.cos(q.rot), s = Math.sin(q.rot), room = Math.max(0, (wordTop() - FLAT_V0 - boxOf(it).h) / 2), v = line.lit ? it.v : it.v + right * s + up * c;
     change(it, { u: (base(q.u) + right * c - up * s + 2 * LEN) % LEN, v: clamp(v, Math.min(it.v, BAND / 2 - room), Math.max(it.v, BAND / 2 + room)) });
     after();
   };
@@ -534,6 +548,7 @@ function openSpot(it) {
         arrow("Up", '<path d="M12 19V5M6 11l6-6 6 6"/>', 0, 0.25), arrow("Left", BACK, -1, 0),
         iconButton("Middle of the ring", '<circle cx="12" cy="12" r="2.5"/>', () => { change(it, { u: it.u, v: BAND / 2 }); after(); commit(); }),
         arrow("Right", NEXT, 1, 0), arrow("Down", '<path d="M12 5v14M6 13l6 6 6-6"/>', 0, -0.25))));
+  if (line.lit) for (const l of ["Up", "Middle of the ring", "Down"]) box.querySelector(`[aria-label="${l}"]`).style.visibility = "hidden"; // always at the outer edge
   box.hidden = false;
   show();
   const b = $("spotbutton").getBoundingClientRect(), w = box.offsetWidth;
@@ -569,7 +584,7 @@ function tray() {
       el("button", { "data-plan": "own", "aria-pressed": String(on === "own"), title: "Choose the places for your words", innerHTML: `${on === "own" ? miniRing(layoutOf(art), spotsOf(art, "own")) : DOTS}<span>Pick places</span>`, onclick: () => ($("spot").hidden ? openPoints() : closePops()) })));
     const fields = fieldsNow();
     if (fields.length) parts.push(el("div", { className: "bar tall fields" }, ...fields.map(textField)));
-    if (list.length) parts.push(el("div", { className: "bar" }, fontButton(), el("i"), sizeSlider(list), el("i"), art.wled && frontOn() ? toggle("Light line", () => !!art.line, (on) => { if (on) art.line = true; else delete art.line; repaintAll(); commit(); }, " behind text") : toggle("Isolate text", () => isClear(art), isolate)));
+    if (list.length) parts.push(el("div", { className: "bar" }, ...[fontButton(), el("i"), sizeSlider(list), el("i"), ...(art.wled ? [toggle("Backlit", () => !!art.lit, setLit, " text")] : []), art.wled && art.lit ? null : art.wled && frontOn() ? toggle("Light line", () => !!art.line, (on) => { if (on) art.line = true; else delete art.line; repaintAll(); commit(); }, " behind text") : toggle("Isolate text", () => isClear(art), isolate)].filter(Boolean)));
   }
   box.classList.toggle("texts", ui.tool === "text");
   box.replaceChildren(...parts);
@@ -628,7 +643,7 @@ function chips() {
       const mid = id === "segments" ? LEN / 40 : id === "wings" ? LEN / 6 : id === "shift" || id === "sakura" || id === "seigaiha" ? LEN / 4 : d?.quiet ? 14 + (a.items.find((i) => i.hour === 0)?.u ?? 0) : 0;
       flat.setTransform(px, 0, 0, -px, 112 - mid * px, 72 + (FLAT_V0 - 2.5) * px);
       drawPattern(flat, a, a.colors, mid + u0, mid - u0);
-      if (d?.quiet) drawItems(flat, a, a.colors, mid + u0, mid - u0);
+      if (d?.quiet) drawItems(flat, a, a.colors, mid + u0, mid - u0, (u) => art.glow || auroraAt((u - mid - u0) * px / 300 + 0.05));
       if (art.wled) { const shut = closedLine(a); for (let x = 0; x < 224; x++) { flat.fillStyle = art.glow || auroraAt(x / 300 + 0.05); const u = mid + u0 + (x + 0.5) / px; if (!isClosed(shut, ((u % LEN) + LEN) % LEN)) flat.fillRect(u - 0.5 / px - 0.02, artTop(), 1 / px + 0.04, 3); } }
       flat.setTransform(1, 0, 0, 1, 0, 0);
       const g = flat.createLinearGradient(0, 0, 0, 72);
@@ -763,6 +778,7 @@ function openPoints() {
 const hourNear = (u, reach) => { const h = Math.round(clockAt(u)) % 12; return hasHour(h) && Math.abs(wrapU(u - hourAt(h))) < reach ? h : null; };
 const reach = (u) => clamp(view.scaleAt(u, BAND / 2) * 14, 2.5, 16);
 function putAt(it, u, v) {
+  if (line.lit) v = it.v;            // backlit words only move along the ring
   u = (u + LEN) % LEN;
   if (way.tip) { const half = 14 + (it.rot ? 0 : boxOf(it).w / 2); u = clamp(u, Math.min(half, LEN / 2), Math.max(LEN - half, LEN / 2)); } // not beyond the ends of an open ring
   change(it, { u, v });
@@ -1062,13 +1078,13 @@ grow.addEventListener("pointerdown", (e) => {
   if (!it) return;
   e.preventDefault();
   grow.setPointerCapture(e.pointerId);
-  const q = copyOf(it), mid = onPage(view.project(q.u, q.v)), start = { d: Math.hypot(e.clientX - mid.x, e.clientY - mid.y), a: Math.atan2(e.clientY - mid.y, e.clientX - mid.x), size: it.size, rot: it.rot || 0 };
+  const q = copyOf(it), mid = onPage(view.project(q.u, q.v)), start = { d: Math.hypot(e.clientX - mid.x, e.clientY - mid.y), a: Math.atan2(e.clientY - mid.y, e.clientX - mid.x), size: line.lit ? Math.min(it.size, LIT_MOST) : it.size, rot: it.rot || 0 };
   const move = (m) => {
     const d = Math.hypot(m.clientX - mid.x, m.clientY - mid.y), a = Math.atan2(m.clientY - mid.y, m.clientX - mid.x);
     let rot = start.rot - (a - start.a);
     rot = Math.atan2(Math.sin(rot), Math.cos(rot));
     for (const k of [0, Math.PI / 2, -Math.PI / 2, Math.PI, -Math.PI]) if (Math.abs(rot - k) < 0.12) rot = k;
-    change(it, { size: clamp((start.size * d) / Math.max(8, start.d), 3, 60), rot });
+    change(it, { size: clamp((start.size * d) / Math.max(8, start.d), 3, line.lit ? LIT_MOST : 60), rot: line.lit ? start.rot : rot });
     view.wake();
   };
   const up = () => { grow.removeEventListener("pointermove", move); commit(); };
@@ -1081,13 +1097,12 @@ grow.addEventListener("pointerdown", (e) => {
 let busy = false;
 // the first layer is the front of the ring: the way to the guide, or the result of its flow test
 function firstNote(fine) {
-  const f = firstLayer(fine, !!art.wled);
+  const f = firstLayer(fine);
   return el("button", { className: "first", onclick: () => openGuide(f ? "pick" : "") }, el("b", { textContent: f ? `First layer ${f.toFixed(2)}` : "Tips for a clean front" }), el("span", { textContent: f ? "From your test, already in the file" : "Before you print, and what helps against gaps" }));
 }
 const guide = createGuide($("guidebox"), {
   colors: () => usedInks(art).map((i) => art.colors[i]),
   fine: () => ui.fine && !art.wled,
-  wled: () => !!art.wled,
   setFine: () => (art.wled ? null : (f) => (ui.fine = f)),
   download: (blob, name) => download(blob, name),
   print: () => { closePops("sheet"); sheet(); },

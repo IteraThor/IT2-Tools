@@ -25,6 +25,7 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 - "Isolate text" (`js/space.js`): a smooth outline 2 mm around the letters stays free of art. The gap between two words belongs to it. Where less than 4 mm would remain between it and the edge of the front it runs on to the edge; cut corners are rounded and small leftovers go. On by itself in the busy designs.
 - Each part has its number engraved on the back, 0.4 mm deep (`js/engrave.js`): 12, 1, 2 ... with 3 arms, 12:30, 1:30 ... with 4. Seen from the back they run like a clock, so the ring is put together clockwise from behind. A triangle after each number points to the next higher one. Plates and part names use the same numbers, with a dot (1.30) because Bambu Studio refuses a colon in names.
 - Nozzle: 0.4 mm (0.2 mm layers) or 0.2 mm (0.14 mm layers). `model/settings.json` holds the 0.4 settings and under `fine` what changes for 0.2; made by `tools/nozzle.py`.
+- "Backlit text" (WLED ring, `js/lit.js`, one switch for all words, `art.lit`): letters are clear from the face into the channel, so the color strip lights them. Behind a word the face is flat out to the edge and the outer wall is hollow. The letters always sit at the outer edge, at most 7.2 mm high. In the file these are three more solids per word: flat face, hollow (negative part), letters (last, where solids overlap the later one counts). Numbers from a printed test piece. On an arm the wall stays solid; the page says so.
 - Own fonts (TTF, OTF, WOFF): read in the browser and kept there, never uploaded; the print file holds only painted surfaces. The licence is up to the person. The 7 built-in fonts may be hosted (`fonts/licenses/`).
 - In the file letters are cut apart from the art behind them (`layersOf` in `js/art.js`), so a line behind a word cannot change the shape of its letters.
 - "Hide UI" (H) shows only the ring; Esc, H or the same button brings the bars back.
@@ -34,8 +35,8 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 - Export: 9 to 12 parts on 2 plates (3 for the flat top with 3 arms, its two halves lie across a plate of their own) as a Bambu Studio project, with the settings of the published ring and Arachne walls. The flat front is cut into triangles along the outlines, one filament each; the shape does not change. Areas thinner than one printed line (0.42 mm, half of that for the 0.2 nozzle) join their neighbor and needle tips are rounded a little: the slicer would leave them empty.
 - Few gaps in the first layer: wall overlap 40 % (was 15), first layer line 0.4 mm (was 0.5), thinnest wall line 60 % of the nozzle (was 85). With the 0.2 nozzle the line stays 0.25 mm. (Painting like the slicer's brush left 0.2 mm steps on slanted edges.)
 - "Print guide" (book button, `js/guide.js`): two steps to a clean first layer, tricks and fixes. Under "Fix a problem", for gaps: the flow test, six blocks with a first layer flow of 1.00 to 1.10, in the colors of the ring and with its settings (`js/firsttest.js`). `#guide` in the address opens it.
-- First layer 0.1 mm high at 25 mm/s with the 0.4 nozzle (`thin` in `settingsFor`): best of nine test prints against visible lines (2026-12-31). Not for the WLED ring: its back halves are in the same file and their snaps were tested with 0.2 mm. About 15 minutes more per plate.
-- First layer flow: the value picked there (`js/saved.js`, kept in the browser, one each for the 0.4 nozzle, the 0.2 nozzle and the WLED ring) goes into the file as `initial_layer_flow_ratio`. The back halves of the WLED ring stay at 1.
+- First layer 0.1 mm high at 25 mm/s with the 0.4 nozzle (`thin` in `settingsFor`): best of nine test prints against visible lines (2026-12-31). About 15 minutes more per plate. WLED ring too: there the lowest 0.2 mm of every part are squeezed to 0.1 and the rest moves down (`squeeze` in `js/wled3mf.js`), so snaps and clear pieces keep the layers they were tested with. Printed on a test piece (2027-01-01).
+- First layer flow: the value picked there (`js/saved.js`, kept in the browser, one each for the 0.4 and the 0.2 nozzle, the WLED ring shares that of the 0.4) goes into the file as `initial_layer_flow_ratio`. The back halves of the WLED ring stay at 1.
 
 | File | What |
 |---|---|
@@ -47,6 +48,7 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 | `js/fit.js` | Joint between two letters |
 | `js/seats.js`, `js/layout.js` | Where words go for each layout of the arms |
 | `js/wled.js`, `js/wled3mf.js` | Light line of the WLED ring, open or closed; its print file |
+| `js/lit.js` | Backlit text: flat face, hollow and clear letters |
 | `js/engrave.js`, `js/marks.js` | Place of a part on its back; outlines of the digits |
 | `js/ownfonts.js` | Font files people bring themselves |
 | `js/view.js` | 3D scene |

@@ -27,7 +27,7 @@ export const DEPTH = 27.45;         // front to back
 // The WLED ring: a clear line in the front, and front halves that stand a quarter of a part further round than the arms.
 export const LINE_IN = 358.6, LINE_OUT = 361.6;
 const SHIFT = 7.5;                   // degrees
-export const line = { through: false, front: true }; // does the light line run on behind the words? Else it is closed there
+export const line = { through: false, front: true, lit: false }; // does the light line run on behind the words? Else it is closed there. lit: backlit text, see lit.js
 const RAD = Math.PI / 180, WALL = 366.1, TIP = WALL - R0; // TIP: radius of the round end of an open ring
 
 // Camera arms, the layouts: which parts carry one, and how far the ring is turned (in parts). Three arms have one that

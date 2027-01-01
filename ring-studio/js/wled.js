@@ -17,6 +17,30 @@ const SEAM_NEAR = 5, DASH = 12;      // mm: a closed stretch that ends so near t
 const TIP_NEAR = DASH + 13;          // the same from the very end of an open ring, its round end is 12.4 mm
 export const MOST = 32;              // closed stretches at most, the picture has room for that many
 
+// the same for a shape that changes on the way, shape(u), always with as many points
+export function sweepBy(us, at, ga, gb, shape) {
+  const pos = [], tri = [], n = us.length - 1, m = shape(us[0]).length;
+  us.forEach((u, i) => {
+    const [ax, ay] = at(u, 359), [bx, by] = at(u, 360), s = i === 0 ? ga : i === n ? -gb : 0;
+    for (const [r, z] of shape(u)) { const [x, y] = at(u, r); pos.push(x - (by - ay) * s, y + (bx - ax) * s, z); }
+  });
+  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const p = i * m + j, q = i * m + ((j + 1) % m); tri.push(p, q + m, q, p, p + m, q + m); }
+  for (const [x, y, z] of ears(shape(us[0]))) tri.push(x, y, z);
+  for (const [x, y, z] of ears(shape(us[n]))) tri.push(n * m + x, n * m + z, n * m + y);
+  return { pos: new Float32Array(pos), tri: new Uint32Array(tri) };
+}
+// a shape of few points as triangles, cut off ear by ear
+function ears(p) {
+  const left = p.map((_, i) => i), out = [], turn = (a, b, c) => (p[b][0] - p[a][0]) * (p[c][1] - p[a][1]) - (p[c][0] - p[a][0]) * (p[b][1] - p[a][1]);
+  while (left.length > 3) {
+    const n = left.length, i = left.findIndex((b, i) => { const a = left[(i + n - 1) % n], c = left[(i + 1) % n]; return turn(a, b, c) > 1e-9 && !left.some((q) => q !== a && q !== b && q !== c && turn(a, b, q) >= 0 && turn(b, c, q) >= 0 && turn(c, a, q) >= 0); }), at = i < 0 ? left.findIndex((b, i) => Math.abs(turn(left[(i + n - 1) % n], b, left[(i + 1) % n])) <= 1e-9) : i;
+    if (at < 0) throw new Error("this shape crosses itself");
+    out.push([left[(at + n - 1) % n], left[at], left[(at + 1) % n]]);
+    left.splice(at, 1);
+  }
+  return [...out, left];
+}
+
 // the line along the places us; at(u, r) = where a point is on the bed; ga, gb = mm it starts later and ends earlier;
 // ia, ib = mm it reaches further there above the face
 function sweep(us, at, ga, gb, shape = LINE, cap = CAP, ia = 0, ib = 0) {
@@ -35,18 +59,23 @@ function sweep(us, at, ga, gb, shape = LINE, cap = CAP, ia = 0, ib = 0) {
 const split = (a, b, step) => { const n = Math.max(1, Math.ceil((b - a) / step - 1e-6)); return Array.from({ length: n }, (_, i) => a + ((b - a) * i) / n); };
 // a whole round part, long mm
 export const roundLine = (long, R) => sweep([...split(-long / 2, long / 2, STEP * R), long / 2], (u, r) => [-r * Math.sin(u / R), r * Math.cos(u / R)], GAP, GAP);
-// the line of part k from a to b (mm along the strip); at a seam it stays a trace away from it
-export function lineMesh(k, a, b, closed = false) {
-  const bends = [-LEN, 0, LEN].flatMap((o) => corners().map(([p, q]) => [p + o, q + o])), at = (u, r) => toBed(k, u, r - FLAT_IN), us = [], L = way.parts[k];
+// places from a to b on part k, close enough together that the pieces between them can be straight
+export function stations(k, a, b) {
+  const bends = [-LEN, 0, LEN].flatMap((o) => corners().map(([p, q]) => [p + o, q + o])), us = [];
   const cuts = [a, ...bends.flat().filter((u) => u > a + 0.01 && u < b - 0.01).sort((p, q) => p - q), b];
   for (let i = 1; i < cuts.length; i++) {
     const m = (cuts[i - 1] + cuts[i]) / 2, bend = bends.some(([p, q]) => m > p && m < q), flat = way.shape === "flat" && !bend && Math.abs(m - LEN * Math.round(m / LEN)) < way.cx;
     us.push(...(flat ? [cuts[i - 1]] : split(cuts[i - 1], cuts[i], bend ? BEND * way.q : STEP * R0)));
   }
+  return [...us, b];
+}
+// the line of part k from a to b (mm along the strip); at a seam it stays a trace away from it
+export function lineMesh(k, a, b, closed = false) {
+  const at = (u, r) => toBed(k, u, r - FLAT_IN), us = stations(k, a, b), L = way.parts[k];
   const ga = a === L.a ? GAP : 0, gb = b === L.b ? GAP : 0;
-  if (!closed) return sweep([...us, b], at, ga, gb);
+  if (!closed) return sweep(us, at, ga, gb);
   // on an open ring the front goes on around its end, the closed line reaches into it there too
-  return sweep([...us, b], at, ga, gb, CLOSED, CLOSED_CAP, !ga && a === lineStart(k) ? INTO : 0, !gb && b === lineEnd(k) ? INTO : 0);
+  return sweep(us, at, ga, gb, CLOSED, CLOSED_CAP, !ga && a === lineStart(k) ? INTO : 0, !gb && b === lineEnd(k) ? INTO : 0);
 }
 
 // Where the line is closed, from the room the words need: [[from, to]], sorted, from in 0..LEN, to can be beyond LEN.

@@ -1,7 +1,8 @@
 // From the art to the print file, and what it will cost in color changes and time.
 
 import { PARTS, parts, partList, kindOf, isLeg, flip, engraved, fromBed, lineStart, lineEnd, way, line, lineLow, FLAT_IN, LINE_IN, LINE_OUT, FLAT_V0, FLAT_V1, BAND, CURVE } from "./ring.js";
-import { labelsOf, closedLine } from "./art.js";
+import { boxOf, labelsOf, closedLine, litAreas } from "./art.js";
+import { LIT_OUT, OVER_HOOK, carries, fillers, hollows, letters } from "./lit.js";
 import { cutPart } from "./cut.js";
 import { engrave, insideOf } from "./engrave.js";
 import { build3mf, plates } from "./file3mf.js";
@@ -48,7 +49,7 @@ export function estimate(art, fine = false) {
 }
 
 // all plates in one color with the clear filament, for 3 and 4 cams (sliced)
-const WLED_HOURS = { round: [19.05, 19.05], flat: [18.8, 19.03], open: [15.9, 17.48], wide: [14.54, 16.18] };
+const WLED_HOURS = { round: [19.85, 19.95], flat: [19.4, 19.8], open: [16.4, 17.95], wide: [14.95, 16.6] };
 function estimateWled(art) {
   let changes = 0, edge = 0;
   for (const plate of wledPlates().filter((p) => p.front)) {
@@ -59,9 +60,13 @@ function estimateWled(art) {
     }
     changes += 3 * ([0, 1, 2, 3].filter((i) => bits & (1 << i)).length - 1);
   }
+  // backlit words (sliced): more layers with clear filament on the plates they are on, and the hollows take a little
+  const words = litAreas(art), high = litAreas({ items: art.items.filter((i) => boxOf(i).h > OVER_HOOK) });
+  let lit = 0;
+  for (const plate of wledPlates().filter((p) => p.front)) { const on = (l) => plate.list.some(({ n }) => carries(l, flip(n))); lit += (!line.front && on(words) ? 10 : 0) + (on(high) ? 12 : 0); }
   const ends = way.shape && way.shape !== "flat" && art.side !== false ? 24 : 0; // the closed ends are in ring color beside the clear band
   const light = (!line.front ? 4 : art.side === false ? 22 : 26) + ends; // changes only for the clear filament, on all plates (sliced)
-  return { changes: changes + light, hours: WLED_HOURS[way.shape ? way.shape.replace("below", "") || "open" : "round"][art.arms === 4 ? 1 : 0] - (/^(open|wide|below)/.test(way.shape) && art.side === false ? 1.2 : 0) + changes * 0.037 + (edge / 2000) * 0.057 };
+  return { changes: changes + light + lit, hours: lit * 0.037 + words.length * 0.03 - (words.length && !line.front ? 0.5 : 0) + WLED_HOURS[way.shape ? way.shape.replace("below", "") || "open" : "round"][art.arms === 4 ? 1 : 0] - (/^(open|wide|below)/.test(way.shape) && art.side === false ? 1.2 : 0) + changes * 0.037 + (edge / 2000) * 0.057 };
 }
 
 let template;
@@ -87,7 +92,7 @@ export async function makeFile(art, fine, progress) {
 // The WLED ring: its front is in two pieces where the light line is closed, the front half itself and the closed line. Both
 // are cut along the same outlines, so a letter runs on from one to the other.
 async function makeWled(art, progress) {
-  const used = usedInks(art), slot = [0, 0, 0, 0], out = [], closed = closedLine(art), all = partList().map(flip).sort((a, b) => a - b);
+  const used = usedInks(art), slot = [0, 0, 0, 0], out = [], closed = closedLine(art), lit = litAreas(art), all = partList().map(flip).sort((a, b) => a - b);
   used.forEach((ink, i) => (slot[ink] = i));
   for (const n of all) {
     const k = flip(n), kind = kindOf(k), { front, others } = parts[kind];
@@ -106,11 +111,17 @@ async function makeWled(art, progress) {
       else solids.push({ name: "Light line", mesh: m, clear: true });
     }
     for (const o of others) { const clear = o.clear && art.side !== false; solids.push({ name: !o.clear ? "Outer wall" : clear ? "Light band" : "Light band, closed", mesh: o, clear }); }
+    // backlit words: the slicer takes the hollow out of what comes before it, and where solids overlap the later one counts
+    if (lit.length) {
+      for (const mesh of fillers(lit, k)) solids.push({ name: "Flat face behind the text", mesh });
+      for (const mesh of hollows(lit, k)) solids.push({ name: "Hollow behind the text", mesh, hollow: true });
+      for (const mesh of letters(k, (m) => cutPart(m, art, k, [0, 1, 0, 0], false, { top: FLAT_V0 + LIT_OUT + 0.6 - FLAT_IN, lit: true }))) solids.push({ name: "Backlit text", mesh, clear: true });
+    }
     out.push({ n, solids });
     progress?.(out.length / (all.length + 1));
   }
   await new Promise((r) => setTimeout(r));
-  const bytes = buildWled(out, parts, [...used.map((i) => art.colors[i]), CLEAR], template, firstLayer(false, true));
+  const bytes = buildWled(out, parts, [...used.map((i) => art.colors[i]), CLEAR], template, firstLayer(false));
   progress?.(1);
   return bytes;
 }

@@ -22,13 +22,13 @@ const LOOKS = [["Too little", "Dark gaps"], ["Right", "Closed, smooth"], ["Too m
   return `<figure><svg viewBox="0 0 100 80" aria-hidden="true"><rect width="100" height="80" fill="${i ? "#ff5b1f" : "#3a1204"}" stroke="none"/>${lines}</svg><figcaption><b>${name}</b>${what}</figcaption></figure>`;
 }).join("");
 // sliced for the P1S, by number of filaments
-const HOURS = { 2: "1 hour", 3: "1 hour", 4: "1 hour 10 minutes" }, HOURS_WLED = { 2: "50 minutes", 3: "55 minutes", 4: "1 hour" };
+const HOURS = { 2: "1 hour", 3: "1 hour", 4: "1 hour 10 minutes" };
 
-// box: the panel; colors(): filaments of the ring; fine(): 0.2 nozzle?; wled(): WLED ring?; setFine: null = only the 0.4 nozzle;
+// box: the panel; colors(): filaments of the ring; fine(): 0.2 nozzle?; setFine: null = only the 0.4 nozzle;
 // download(blob, name); print(): open "Print it"; close(): close the panel
-export function createGuide(box, { colors, fine, wled, setFine, download, print, close }) {
+export function createGuide(box, { colors, fine, setFine, download, print, close }) {
   let page = "";
-  const kind = () => testOf(fine(), wled()), flow = () => firstLayer(fine(), wled()), none = () => saved.outside?.[kind()];
+  const kind = () => testOf(fine()), flow = () => firstLayer(fine()), none = () => saved.outside?.[kind()];
   // the test needs an edge between two colors
   const inks = () => { const c = colors().slice(0, 4); if (c.length < 2) c.push(parseInt(c[0].slice(1, 3), 16) > 127 ? "#141414" : "#f6f3ec"); return c; };
   const done = (step) => !!saved.done?.[step];
@@ -62,7 +62,7 @@ export function createGuide(box, { colors, fine, wled, setFine, download, print,
         load.disabled = true;
         try {
           const tpl = await fetch(new URL("../model/settings.json", import.meta.url)).then((r) => r.json());
-          download(new Blob([testFile(c, tpl, fine(), wled())], { type: "model/3mf" }), `IT2 first layer test${wled() ? " - WLED ring" : fine() ? " - 0.2 nozzle" : ""}.3mf`);
+          download(new Blob([testFile(c, tpl, fine())], { type: "model/3mf" }), `IT2 first layer test${fine() ? " - 0.2 nozzle" : ""}.3mf`);
           mark("test");
           load.textContent = "Download again";
         } catch (e) { console.error(e); load.textContent = "That did not work, try again"; }
@@ -72,7 +72,7 @@ export function createGuide(box, { colors, fine, wled, setFine, download, print,
         p("Only for gaps between the lines. Six small blocks in the colors of your ring, each with a little more plastic in its first layer. Everything else is as in your ring file."),
         blocks,
         ...(setFine() ? [el("div", { className: "two", role: "group", "aria-label": "Nozzle" }, ...[false, true].map((f) => el("button", { textContent: `${f ? "0.2" : "0.4"} mm nozzle`, "aria-pressed": String(f === fine()), onclick: () => { setFine()(f); draw(); } })))] : []),
-        p(`About ${fine() ? "2 hours, 10" : wled() ? HOURS_WLED[c.length] + ", 15" : HOURS[c.length] + ", 13"} g.${colors().length < 2 ? " Take any second filament for it." : ""}`),
+        p(`About ${fine() ? "2 hours, 10" : HOURS[c.length] + ", 13"} g.${colors().length < 2 ? " Take any second filament for it." : ""}`),
         load,
         list("Open the file, choose your printer and plate. If it asks about changed settings, keep them.",
           "Choose the same filaments as for the ring, in the same order. The result only fits these.",
@@ -84,7 +84,7 @@ export function createGuide(box, { colors, fine, wled, setFine, download, print,
       // 0 and not deleted: a value from before must not come back
       const choose = (v) => { keep({ flow: { ...saved.flow, [kind()]: v > 0 ? +v : 0 }, outside: { ...saved.outside, [kind()]: v > 0 ? null : v } }); draw(); box.querySelector(".result").scrollIntoView({ block: "nearest" }); };
       const again = (much) => [p(`Your filament ${much ? "gets too much" : "needs more"} plastic`, "big"), p(`Calibrate its Flow Rate, then print this test once more. Already done? Do it again and take the next ${much ? "lower" : "higher"} block there.`), go("Calibrate the Flow Rate", () => open("calibrate"))];
-      const where = wled() ? "WLED ring" : `ring file for the ${fine() ? "0.2" : "0.4"} mm nozzle`;
+      const where = `ring file for the ${fine() ? "0.2" : "0.4"} mm nozzle`;
       return [
         p("Turn the blocks over and hold them under a lamp at a low angle."),
         el("div", { className: "looks", innerHTML: LOOKS }),
@@ -94,7 +94,7 @@ export function createGuide(box, { colors, fine, wled, setFine, download, print,
         ...(off || f ? [el("div", { className: "result", role: "status" }, ...(off ? again(off === "high") : [p(`${f.toFixed(2)} is saved`, "big"), p(`It now goes into every ${where}. You do not have to set anything.`), go("Print my ring", print)]))] : [])];
     },
     tricks: () => [
-      p("<b>Your ring file already has these</b> (the WLED ring all but the first three). For other prints, set them in Bambu Studio. A thin, slow first layer hides the lines best, the rest closes small gaps."),
+      p("<b>Your ring file already has these</b>. For other prints, set them in Bambu Studio. A thin, slow first layer hides the lines best, the rest closes small gaps."),
       el("dl", {}, ...[["Layer height, Initial layer", "0.1 mm"], ["Speed, Initial layer", "25 mm/s"], ["Speed, Initial layer infill", "25 mm/s"], ["Wall generator", "Arachne"], ["Infill/Wall overlap", "40 %"], ["Line width, Initial layer", "0.4 mm"], ["Minimum wall width", "60 %"], ["Initial layer flow ratio", (firstLayer(false) || 1).toFixed(2)]].flatMap(([a, b]) => [el("dt", { textContent: a }), el("dd", { textContent: b })])),
       p("For the 0.4 mm nozzle. Some only show with “Develop mode” switched on in the Preferences."),
       p("<b>Worth a try</b>"),

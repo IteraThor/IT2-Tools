@@ -13,6 +13,11 @@ const ROUND_LOW = 329.2205;          // lowest y of a round front half, so that 
 // The snaps of the back halves were tested with these settings, so they keep them.
 const TESTED = { wall_generator: "classic", infill_wall_overlap: "15%", initial_layer_line_width: "0.5", min_bead_width: "85%", initial_layer_flow_ratio: "1" };
 
+const TOWER = ["191", "193"];        // prime tower, front left corner; with four colors and clear it is 63 mm wide
+// The first layer is 0.1 mm high (smoother front), all others 0.2: the lowest 0.2 mm of every part are squeezed to that and the rest
+// moves down by 0.1 mm. So snaps and clear pieces get the same layers as in the tested prints with 0.2 mm everywhere.
+const squeeze = (z) => (z < 0.2 ? z / 2 : z - 0.1);
+
 // Clear pieces print without any hollow, or the light breaks in it and shows patches: walls all the way in, along the ring.
 const SOLID = Object.entries({ wall_loops: "20", sparse_infill_density: "100%" }).map(([k, v]) => `<metadata key="${k}" value="${v}"/>`).join("");
 
@@ -20,7 +25,7 @@ const SOLID = Object.entries({ wall_loops: "20", sparse_infill_density: "100%" }
 // straight; the closing wall of a wide end is deeper, the next row keeps away from it. The others have the middle of their mesh at x, y (mm) after a turn of so many degrees, or their left front corner
 // at left, low. Found by a small search, the prime tower and the corner the printer keeps free are left out.
 const FLAT_FRONTS = {                // both long halves of a flat top and the round ones between them
-  3: { wflat3l: [354.2, 133, 162.9], wflat3r: [117.7, 181.4, 113.5], round: [[118.2, 63.1, 121.7], [299.1, 115.6, 99.3]] },
+  3: { wflat3l: [354.2, 124, 156.9], wflat3r: [117.7, 172.4, 107.5], round: [[118.2, 54.1, 115.7], [299.1, 106.6, 93.3]] },
   4: { wflat4l: [165, 139.5, 127.5], wflat4r: [327.9, 123.8, 182.2], round: [[276.9, 32.8, 99.9], [356.4, 154.2, 30.5], [146.6, 162.3, 129.1]] },
 };
 const FLAT_BACKS = { bflat3r: [294.6, 195.3, 130.4], bflat3l: [115.3, 72.5, 132.6] };
@@ -34,7 +39,7 @@ export function wledPlates() {
   if (way.shape === "flat") {
     const four = !!find("wflat4r"), { round: free, ...long } = FLAT_FRONTS[four ? 4 : 3], a = round.slice(0, -free.length), b = round.slice(-free.length);
     fronts = [a.map(row), [...Object.keys(long).map((k) => ({ n: find(k), place: at(long[k]) })), ...b.map((n, i) => ({ n, place: at(free[i]) }))]];
-    if (!four) fronts[0].push({ n: find("wflat3m"), place: { left: 5, low: FRONT + 6 * PITCH + 14 } });
+    if (!four) fronts[0].push({ n: find("wflat3m"), place: { turn: 90, x: 16.5, y: 128 } }); // upright at the left edge
   } else if (way.shape) {
     // The closed ends are in ring color where all others are clear, that is 24 more changes of filament: both on one plate.
     const ends = odd.length ? [] : round.filter((n) => /^wwide/.test(kind(n))), free = round.filter((n) => !ends.includes(n));
@@ -80,7 +85,7 @@ export function buildWled(fronts, backs, colors, tpl, first = null) {
   const solid = (name, mesh, codes, to) => {
     let out = [`<object id="${++id}" type="model" name="${name}"><mesh><vertices>`];
     const go = () => (add(out.join("")), (out = [])), { pos, tri } = mesh;
-    for (let i = 0; i < pos.length; i += 3) { const [x, y, z] = to(pos[i], pos[i + 1], pos[i + 2]); out.push(`<vertex x="${num(x)}" y="${num(y)}" z="${num(z)}"/>`); if (out.length > 5000) go(); }
+    for (let i = 0; i < pos.length; i += 3) { const [x, y, z] = to(pos[i], pos[i + 1], pos[i + 2]); out.push(`<vertex x="${num(x)}" y="${num(y)}" z="${num(squeeze(z))}"/>`); if (out.length > 5000) go(); }
     out.push("</vertices><triangles>");
     for (let t = 0; t < tri.length; t += 3) { const c = codes?.[t / 3]; out.push(`<triangle v1="${tri[t]}" v2="${tri[t + 1]}" v3="${tri[t + 2]}"${c ? ` paint_color="${c}"` : ""}/>`); if (out.length > 5000) go(); }
     out.push("</triangles></mesh></object>");
@@ -91,7 +96,7 @@ export function buildWled(fronts, backs, colors, tpl, first = null) {
   const object = (name, solids, places, extra = {}) => {
     const me = ++id;
     add(`<object id="${me}" type="model" name="${name}"><components>${solids.map((s) => `<component objectid="${s.id}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`).join("")}</components></object>`);
-    objects += `<object id="${me}"><metadata key="name" value="${name}"/><metadata key="extruder" value="1"/>${Object.entries(extra).map(([k, v]) => `<metadata key="${k}" value="${v}"/>`).join("")}${solids.map((s) => `<part id="${s.id}" subtype="normal_part"><metadata key="name" value="${s.name}"/><metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/><metadata key="extruder" value="${s.clear ? clear : 1}"/>${s.clear ? SOLID : ""}</part>`).join("")}</object>`;
+    objects += `<object id="${me}"><metadata key="name" value="${name}"/><metadata key="extruder" value="1"/>${Object.entries(extra).map(([k, v]) => `<metadata key="${k}" value="${v}"/>`).join("")}${solids.map((s) => `<part id="${s.id}" subtype="${s.hollow ? "negative_part" : "normal_part"}"><metadata key="name" value="${s.name}"/><metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/><metadata key="extruder" value="${s.clear ? clear : 1}"/>${s.clear ? SOLID : ""}</part>`).join("")}</object>`;
     places.forEach(({ plate, x, y }, i) => {
       items += `<item objectid="${me}" transform="1 0 0 0 1 0 0 0 1 ${num(x + (plate % 2) * STEP)} ${num(y - Math.floor(plate / 2) * STEP)} 0" printable="1"/>`;
       inst[plate] += `<model_instance><metadata key="object_id" value="${me}"/><metadata key="instance_id" value="${i}"/><metadata key="identify_id" value="${(serial += 11)}"/></model_instance>`;
@@ -119,6 +124,6 @@ export function buildWled(fronts, backs, colors, tpl, first = null) {
     "_rels/.rels": strToU8(RELS),
     "3D/3dmodel.model": model,
     "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${objects}${plateXml}</config>`),
-    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, false, list.length, first), null, 1)),
+    "Metadata/project_settings.config": strToU8(JSON.stringify({ ...settingsFor(tpl, colors, false, list.length, first, true), wipe_tower_x: list.map(() => TOWER[0]), wipe_tower_y: list.map(() => TOWER[1]) }, null, 1)),
   }, { level: 6 });
 }

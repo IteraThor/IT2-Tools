@@ -34,7 +34,7 @@ export function fitSeams(it, u) {
   const low = isLow(u), half = boxOf(it).w / 2, far = Math.max(4, FAR * it.size), none = { off: 0, open: 0 };
   const seams = joints().map((j) => j - u - LEN * Math.round((j - u) / LEN)).map((s) => (low ? -s : s)).filter((s) => Math.abs(s) < half * 1.3 + far + ROOM);
   if (it.rot || !seams.length || [...it.text.trim()].length < 2) return none;
-  const key = ["seams", line.through, it.text, it.font, it.size, ...seams.map((s) => s.toFixed(1))].join("|");
+  const key = ["seams", line.through, line.lit, it.text, it.font, it.size, ...seams.map((s) => s.toFixed(1))].join("|");
   if (known.has(key)) return known.get(key);
   let best = null;
   for (const w of joined(it) ? [0] : WIDER) {

@@ -9,7 +9,7 @@ import { MARKS } from "./marks.js";
 export const FLOWS = ["1.00", "1.02", "1.04", "1.06", "1.08", "1.10"];
 export const W = 62, H = 44;         // mm
 const ROUND = 4, GRID = 1e4;
-const THICK = { ring: 0.5, fine: 0.38, wled: 0.6 }; // three whole layers: 0.1 + 2 x 0.2 mm, 0.2 nozzle 0.1 + 2 x 0.14, WLED ring 3 x 0.2
+const THICK = { ring: 0.5, fine: 0.38 }; // three whole layers: 0.1 + 2 x 0.2 mm, 0.2 nozzle 0.1 + 2 x 0.14
 const AT = { x: 25, y: 40, dx: 68, dy: 52, columns: 3 }; // front left corner of the first block, and from block to block
 
 // --- the art, as seen when the print is turned over: x to the right, y up, in mm. ink 0 = the block itself.
@@ -55,10 +55,10 @@ export function block(flow, count, thick) {
   return { pos, tri, codes };
 }
 
-export function testFile(colors, tpl, fine = false, wled = false) {
+export function testFile(colors, tpl, fine = false) {
   let objects = "", items = "", config = "", inst = "";
   FLOWS.forEach((flow, i) => {
-    const { pos, tri, codes } = block(flow, colors.length, THICK[wled ? "wled" : fine ? "fine" : "ring"]), id = i + 1, name = `First layer ${flow}`, v = [], t = [];
+    const { pos, tri, codes } = block(flow, colors.length, THICK[fine ? "fine" : "ring"]), id = i + 1, name = `First layer ${flow}`, v = [], t = [];
     for (let p = 0; p < pos.length; p += 3) v.push(`<vertex x="${num(pos[p])}" y="${num(pos[p + 1])}" z="${num(pos[p + 2])}"/>`);
     codes.forEach((c, q) => t.push(`<triangle v1="${tri[3 * q]}" v2="${tri[3 * q + 1]}" v3="${tri[3 * q + 2]}"${c ? ` paint_color="${c}"` : ""}/>`));
     objects += `<object id="${id}" type="model" name="${name}"><mesh><vertices>${v.join("")}</vertices><triangles>${t.join("")}</triangles></mesh></object>`;
@@ -71,6 +71,6 @@ export function testFile(colors, tpl, fine = false, wled = false) {
     "_rels/.rels": strToU8(RELS),
     "3D/3dmodel.model": strToU8(`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-${tpl.settings.version}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">IT2 first layer test</metadata><resources>${objects}</resources><build>${items}</build></model>`),
     "Metadata/model_settings.config": strToU8(`<?xml version="1.0" encoding="UTF-8"?><config>${config}<plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="First layer test"/><metadata key="locked" value="false"/>${inst}</plate></config>`),
-    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine, 1, null, !wled), null, 1)),
+    "Metadata/project_settings.config": strToU8(JSON.stringify(settingsFor(tpl, colors, fine, 1, null, true), null, 1)),
   }, { level: 6 });
 }

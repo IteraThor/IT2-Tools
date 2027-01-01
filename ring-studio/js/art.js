@@ -1,8 +1,9 @@
 // What is on the ring, and how it is drawn. The same drawing goes on the 3D ring (real colors) and into
 // the print file (four pure colors that are read back as filament numbers).
 
-import { LEN, BAND, midOf, lenOf, partAt, way, later, layoutOf, hourAt, clockAt, hasHour, isLow, FLAT_V0, artTop, wordTop, wordMid, line } from "./ring.js";
+import { LEN, BAND, midOf, lenOf, partAt, way, later, layoutOf, hourAt, clockAt, hasHour, isLow, FLAT_V0, artTop, wordTop, wordMid, line, FLAT_IN } from "./ring.js";
 import { stretches } from "./wled.js";
+import { BLEND, LATE, LIT_MOST, LIT_OUT, PAD as BESIDE } from "./lit.js";
 import { PATTERNS } from "./patterns.js";
 import { isOwn } from "./ownfonts.js";
 import { makeSpace, REACH } from "./space.js";
@@ -34,15 +35,19 @@ export const forgetFonts = () => sizes.clear();
 // open = mm added between all letters, off = mm the word stands beside its place (see fit.js)
 const spread = (it) => (it.open ? ([...it.text].length - 1) * it.open : 0);
 // size of a word; where the light line runs on behind the words they have to fit beside it
-const scaleOf = (it, t) => (way.wled && line.through ? Math.min(it.size / t.cap, (wordTop() - FLAT_V0 - 1) / (t.a + t.d)) : it.size / t.cap);
+// backlit words stand over the channel of the color strip, all letters with what hangs below the line have to fit in there
+const isLit = () => way.wled && line.lit;
+const scaleOf = (it, t) => (isLit() ? Math.min(it.size / t.cap, LIT_MOST / (t.a + t.d)) : way.wled && line.through ? Math.min(it.size / t.cap, (wordTop() - FLAT_V0 - 1) / (t.a + t.d)) : it.size / t.cap);
 // a word around 0, 0 with y down, in mm
-export function drawWord(c, it) {
+// rim: mm to add around the letters
+export function drawWord(c, it, rim = 0) {
   const t = textBox(it.text, it.font), k = scaleOf(it, t), y = (t.a - t.d) / 2;
   c.scale(k, k);
   c.font = fontCss(it.font, 100);
   let x = (t.l - t.r) / 2 - spread(it) / 2 / k, before = "";
-  if (!it.open) return c.fillText(it.text, x, y);
-  for (const q of it.text) { before += q; c.fillText(q, x + c.measureText(before).width - c.measureText(q).width, y); x += it.open / k; }
+  const put = (q, x) => { c.fillText(q, x, y); if (rim) { c.lineWidth = (2 * rim) / k; c.lineJoin = "round"; c.strokeText(q, x, y); } };
+  if (!it.open) return put(it.text, x);
+  for (const q of it.text) { before += q; put(q, x + c.measureText(before).width - c.measureText(q).width); x += it.open / k; }
 }
 // where the cursor stands in a word: x before letter i, and the height of a capital, in mm around the middle, y up
 export function lineOf(it) {
@@ -78,9 +83,16 @@ export function boxOf(it) {
 // every copy: place, turn; words on the lower half are turned so they stay upright
 export function copiesOf(it) {
   const n = it.repeat || 1, h = clockAt(((it.u % LEN) + LEN) % LEN);
+  if (isLit()) {                     // outer edge always at the same place, upright, and not into the round end of an open ring
+    const { w, h: high } = boxOf(it), v = FLAT_V0 + LIT_OUT - FLAT_IN - high / 2, half = Math.min(LEN / 2, w / 2 + BESIDE + BLEND + 12.5);
+    return placesOf(it, n, h).map(({ u, low }) => ({ u: way.tip ? Math.min(LEN - half, Math.max(half, u)) : u, v, rot: low ? Math.PI : 0, low }));
+  }
+  return placesOf(it, n, h).map(({ u, low }) => ({ u, v: it.v + wordMid() - BAND / 2, rot: (it.rot || 0) + (low ? Math.PI : 0), low }));
+}
+function placesOf(it, n, h) {
   return Array.from({ length: n }, (_, i) => {
     const u = later(it.u, i, n), low = isLow(u);
-    return !i || !way.shape || hasHour(h + (i * 12) / n) ? { u: u + (low ? -1 : 1) * (it.off || 0), v: it.v + wordMid() - BAND / 2, rot: (it.rot || 0) + (low ? Math.PI : 0), low } : null; // no copy in the opening
+    return !i || !way.shape || hasHour(h + (i * 12) / n) ? { u: u + (low ? -1 : 1) * (it.off || 0), low } : null; // no copy in the opening
   }).filter(Boolean);
 }
 
@@ -111,8 +123,10 @@ export function closedLine(art) {
   if (!way.wled || line.through) return [];
   if (!line.front) return [[0, LEN]];
   const words = gapsOf({ items: art.items.filter((i) => i.text.trim()) }), wide = PATTERNS.find((x) => x.id === art.pattern?.id)?.wled?.wide;
-  return stretches((wide && !words.length ? wide.empty() : words).map(([u, w]) => { const pad = wide ? wide.pad(art.pattern.size) : BEHIND; return [u - w - pad, u + w + pad]; }));
+  return stretches((wide && !words.length ? wide.empty() : words).map(([u, w]) => { const pad = Math.max(wide ? wide.pad(art.pattern.size) : BEHIND, isLit() ? BESIDE + LATE : 0); return [u - w - pad, u + w + pad]; }));
 }
+// backlit words: where the face is flat behind them, [[from, to]]
+export const litAreas = (art) => (isLit() ? gapsOf({ items: art.items.filter((i) => i.text.trim()) }).map(([u, w]) => [u - w - BESIDE, u + w + BESIDE]) : []);
 // Is the art kept away from the words? The person decides (art.clear); otherwise busy designs do and calm ones do
 // not, they leave room by themselves.
 export const isClear = (art) => (!art.wled || art.front === false) && (art.clear ?? !(PATTERNS.find((x) => x.id === art.pattern?.id)?.quiet ?? true));
@@ -137,9 +151,9 @@ function clearWord(c, it, ink, u0, u1) {
     });
   }
 }
-export function drawItems(c, art, ink, u0, u1) {
+export function drawItems(c, art, ink, u0, u1, light = null) {
   drawSpace(c, art, ink, u0, u1);
-  drawWords(c, art, ink, u0, u1);
+  light && isLit() ? drawLit(c, art, ink, u0, u1, light) : drawWords(c, art, ink, u0, u1);
 }
 function onFlat(c, u0, u1, draw) {
   c.save();
@@ -151,8 +165,20 @@ function onFlat(c, u0, u1, draw) {
 }
 // not clipped: on the soft row at the edge of the front some of the art would stay
 const drawSpace = (c, art, ink, u0, u1) => { if (isClear(art)) for (const it of art.items) if (it !== art.moving) clearWord(c, it, ink, u0, u1); };
-const drawWords = (c, art, ink, u0, u1) => onFlat(c, u0, u1, () => { for (const it of art.items) drawBox(c, it, art, ink, u0, u1); });
-function drawBox(c, it, art, ink, u0, u1) {
+const drawWords = (c, art, ink, u0, u1) => (isLit() ? drawLit(c, art, ink, u0, u1) : onFlat(c, u0, u1, () => { for (const it of art.items) drawBox(c, it, art, ink, u0, u1); }));
+// Backlit words: a rim in the color of the ring, and the letters as holes in the picture (or in the color light). Printed, the
+// letters are solids of their own, there the picture only has the rim with everything in it.
+const RIM = 0.6;                     // mm
+function drawLit(c, art, ink, u0, u1, light = null) {
+  const each = (draw) => { for (const it of art.items) if (it.text.trim()) drawBox(c, it, art, ink, u0, u1, draw); };
+  each((it) => { c.fillStyle = c.strokeStyle = ink[0]; drawWord(c, it, RIM); });
+  if (ink === PURE) return;
+  c.save();
+  if (!light) c.globalCompositeOperation = "destination-out";
+  each((it, u) => { c.fillStyle = light ? light(u) : "#000"; drawWord(c, it); });
+  c.restore();
+}
+function drawBox(c, it, art, ink, u0, u1, draw = null) {
   const b = boxOf(it), R = Math.hypot(b.w, b.h) / 2 + 1;
   for (const q of copiesOf(it)) for (const o of [-LEN, 0, LEN]) {
     if (q.u + o + R < u0 || q.u + o - R > u1) continue;
@@ -161,7 +187,7 @@ function drawBox(c, it, art, ink, u0, u1) {
     c.rotate(q.rot);
     c.scale(1, -1);
     c.fillStyle = ink[it.color];
-    drawWord(c, it);
+    draw ? draw(it, q.u + o) : drawWord(c, it);
     c.restore();
   }
 }
@@ -175,7 +201,8 @@ export function partsOf(it) {
 // The flat front of one part, px pixels per mm: the art without the words in pure colors, and the letters of each
 // color by themselves. Values 0 to 255 say how much of a pixel is covered.
 // top: how far out, on the WLED ring the front is in two pieces.
-export function layersOf(art, k, px, top = artTop()) {
+// lit: only the backlit letters, in ink 1 on nothing
+export function layersOf(art, k, px, top = artTop(), lit = false) {
   const w = Math.round((lenOf(k) + 2 * PAD) * px), h = Math.floor((top - FLAT_V0) * px), mid = midOf(k);
   work ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const u0 = mid - w / 2 / px, u1 = mid + w / 2 / px, sheet = (draw) => {
@@ -184,9 +211,11 @@ export function layersOf(art, k, px, top = artTop()) {
     draw();
     return work.getImageData(0, 0, w, h).data;
   };
+  const black = () => { work.fillStyle = "#000"; work.fillRect(u0 - 5, -5, u1 - u0 + 10, BAND + 10); };
+  if (lit) return { data: sheet(black), words: [{ c: 1, d: sheet(() => { black(); drawLit(work, art, PURE.map(() => "#000"), u0, u1, () => "#fff"); }) }], w, h };
   const data = sheet(() => { drawPattern(work, art, PURE, u0, u1); drawSpace(work, art, PURE, u0, u1); }), words = [];
-  for (const c of new Set(art.items.map((it) => it.color))) {
-    const d = sheet(() => { work.fillStyle = "#000"; work.fillRect(u0 - 5, -5, u1 - u0 + 10, BAND + 10); drawWords(work, art, PURE.map((_, i) => (i === c ? "#fff" : "#000")), u0, u1); });
+  for (const c of isLit() ? [0] : new Set(art.items.map((it) => it.color))) {
+    const d = sheet(() => { black(); isLit() ? drawLit(work, art, ["#fff"], u0, u1, () => "#fff") : drawWords(work, art, PURE.map((_, i) => (i === c ? "#fff" : "#000")), u0, u1); });
     if (d.some((v, i) => i % 4 === 0 && v)) words.push({ c, d });
   }
   return { data, words, w, h };
