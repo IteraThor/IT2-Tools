@@ -161,6 +161,7 @@ function repaint(parts) {
     view.setBody(shown().colors[0]);
     if (way.wled) { view.setClosed(closedLine(shown())); view.setGlow(art.glow || null, sideOn()); }
     view.setArms(art.armColor || shown().colors[0]); // like the ring, until somebody picks a color for them
+    view.setLength(art.armSize || "medium");
   });
 }
 function repaintAll() {
@@ -382,13 +383,16 @@ function openGlow() {
   box.style.left = `${clamp(b.left + b.width / 2 - w / 2, 12, innerWidth - w - 12)}px`;
   box.style.top = `${b.top - box.offsetHeight - 16}px`;
 }
-// i: one of the ring's filaments, or null for the camera arms: those only change in the picture. at: where the click was
+// the camera arms, by their total height without the baseplate (mm); all arms have the same length
+const LENGTHS = [["low", "Small", 268], ["medium", "Medium", 319], ["long", "Large", 369]];
+// i: one of the ring's filaments, or null for the camera arms (length and color): those only change in the picture. at: where the click was
 function openPicker(i, at) {
   closePops("picker");
   const box = $("picker"), arms = i === null, now = arms ? art.armColor || art.colors[0] : art.colors[i], set = (c) => { if (arms) { art.armColor = c; view.setArms(c); } else setColor(i, c); };
   const own = el("input", { type: "color", value: now, oninput: () => set(own.value), onchange: () => { commit(); openPicker(i, at); } });
   box.replaceChildren(
-    ...(arms ? [el("p", {}, el("b", { textContent: "Camera arms" }), el("span", { textContent: "Only a preview" }))] : []),
+    ...(arms ? [el("p", {}, el("b", { textContent: "Camera arms" }), el("span", { textContent: "Only a preview" })),
+      el("div", { className: "choices lengths", role: "group", "aria-label": "Length of the arms" }, ...LENGTHS.map(([id, name, mm]) => el("button", { "aria-pressed": String(id === (art.armSize || "medium")), onclick: () => { if (id === "medium") delete art.armSize; else art.armSize = id; view.setLength(id); commit(); openPicker(i, at); } }, el("b", { textContent: name }), el("small", { textContent: `${mm} mm` }))))] : []),
     el("div", { className: "colors" }, ...FILAMENTS.map(([n, c]) => el("button", { title: n, "aria-label": n, "aria-pressed": String(c.toLowerCase() === now.toLowerCase()), style: `background:${c}`, onclick: () => { set(c); commit(); openPicker(i, at); } }))),
     el("label", { className: "own" }, own, "Your own color"),
     ...(arms && art.armColor ? [el("button", { className: "same", textContent: "Same as the ring", onclick: () => { delete art.armColor; view.setArms(art.colors[0]); commit(); openPicker(i, at); } })] : []));
@@ -1207,6 +1211,7 @@ async function start() {
   setArms(layoutOf(art));
   view = await createView(stage, base);
   view.setNight(ui.night, true);
+  view.setLength(art.armSize || "medium", true);
   if (!restored) { art = dressed(art, "shift"); saved = snapshot(); }
   view.onFrame(frameItem);
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.studio = { view, get art() { return art; } };

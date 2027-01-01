@@ -4,6 +4,7 @@
 import * as THREE from "../vendor/three.module.js";
 import { BAND, CURVE, FLAT, R0, LEN, PARTS, arms, way, within, loadParts, parts, midOf, lenOf, partAt, partList, kindOf, placeOf, outOf, wayAt, wayFrom, fromAngle, fromV, sceneOf, LINE_IN, LINE_OUT } from "./ring.js";
 import { MOST } from "./wled.js";
+import { gunzipSync } from "../vendor/fflate.module.js";
 
 export const TEX_PAD = 1;           // mm of picture beyond the front, on all sides
 const OUT = 55, OUT_ARM = 85, OUT_BACK = 45;        // mm the parts and the arms move out in the exploded view, and the back halves of the WLED ring towards the wall
@@ -34,8 +35,14 @@ export async function createView(canvas, base) {
     fetch(new URL(`scene-${sceneOf(n)}.bin`, base)).then((r) => r.arrayBuffer()),
     loadParts(n),
   ]);
-  const [first, boardTex] = await Promise.all([
-    load(arms), new THREE.TextureLoader().loadAsync(new URL("board.webp", base).href),
+  // the arm in the other two lengths: how far each of its points moves and its new normal (tools/make_lengths.py)
+  const loadLengths = async () => {
+    const [J, z] = await Promise.all([fetch(new URL("lengths.json", base)).then((r) => r.json()), fetch(new URL("lengths.bin", base)).then((r) => r.arrayBuffer())]), b = gunzipSync(new Uint8Array(z));
+    const arr = (d) => new (d.type === "i2" ? Int16Array : Int8Array)(b.buffer, b.byteOffset + d.at, d.n);
+    return Object.fromEntries(Object.entries(J.sizes).map(([k, mats]) => [k, Object.fromEntries(Object.entries(mats).map(([m, d]) => [m, { move: arr(d.move), nor: arr(d.nor) }]))]));
+  };
+  const [first, lengths, boardTex] = await Promise.all([
+    load(arms), loadLengths(), new THREE.TextureLoader().loadAsync(new URL("board.webp", base).href),
   ]);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.toneMapping = THREE.NeutralToneMapping;
@@ -117,7 +124,9 @@ export async function createView(canvas, base) {
   }
   partList().forEach(fit);
   const bodyColor = { value: new THREE.Color(0.1, 0.1, 0.1) }, armColor = { value: new THREE.Color(0.05, 0.051, 0.055) }, armGlow = { value: 0 };
+  const armLength = { value: new THREE.Vector2() }; // how much of Small and of Large; 0, 0 = Medium, as in the files of the rooms
 
+  let armSize = "medium", growth = null; // growth: on the way to another length, { from, to, t }
   const shapes = {};                 // the parts as three.js wants them, shared by all layouts
   // Everything that belongs to one layout of the arms.
   const build = (n, data) => within(n, () => buildRoom(data));
@@ -252,7 +261,8 @@ export async function createView(canvas, base) {
     });
     return { pos, nor, idx, arm };
   };
-  const mesh = (d, mat) => {
+  // `name` of an arm part: what it needs for the other lengths, the same for each arm (turned to its hour in the shader)
+  const mesh = (d, mat, name) => {
     const g = new THREE.BufferGeometry(), { pos, nor, idx, arm } = shape(d);
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("normal", new THREE.BufferAttribute(nor, 3, true));
@@ -268,14 +278,26 @@ export async function createView(canvas, base) {
         foot[i] = hours.reduce((a, b) => (off(b) < off(a) ? b : a));
       }
       g.setAttribute("aFoot", new THREE.BufferAttribute(foot, 1));
+      for (const [k, size] of [["low", "Small"], ["long", "Large"]]) {
+        const { move: by, nor: n } = lengths[k][name], B = new Int16Array(arm.length * 3), N = new Int8Array(arm.length * 3);
+        for (let i = d.fixed * 3; i < B.length; i += by.length) { B.set(by, i); N.set(n, i); }
+        g.setAttribute(`a${size}`, new THREE.BufferAttribute(B, 3));
+        g.setAttribute(`a${size}N`, new THREE.BufferAttribute(N, 3, true));
+      }
     }
     room.add(new THREE.Mesh(g, mat));
   };
   const perPoint = {
-    uniforms: { uMove: { value: move } },
-    vertexHead: "uniform float uOpen; uniform vec3 uMove[25]; attribute float aArm, aFoot; attribute vec3 aRoom, aLed; varying vec3 vRoom, vLed; varying vec3 vP;", vertex: `vRoom = aRoom * aRoom * 4.0; vLed = aLed * aLed * 4.0; vP = position;
+    uniforms: { uMove: { value: move }, uLength: armLength },
+    vertexHead: "uniform float uOpen; uniform vec3 uMove[25]; uniform vec2 uLength; attribute vec3 aSmall, aSmallN, aLarge, aLargeN; attribute float aArm, aFoot; attribute vec3 aRoom, aLed; varying vec3 vRoom, vLed; varying vec3 vP;", vertex: `vRoom = aRoom * aRoom * 4.0; vLed = aLed * aLed * 4.0; vP = position;
       {                  // half hours of the clock; an arm slides out in one piece, away from its part of the ring
         bool isArm = aArm > 0.5; float hour = isArm ? aArm : aFoot, held = isArm ? 1.0 : smoothstep(120.0, 300.0, length(position.xy));
+        if (isArm) {     // the other lengths are for an arm at 9 o'clock
+          float w = (hour - 18.0) / 24.0 * 6.2831853; mat2 there = mat2(cos(w), -sin(w), sin(w), cos(w));
+          vec3 by = (aSmall * uLength.x + aLarge * uLength.y) / 50.0, n = aSmallN * uLength.x + aLargeN * uLength.y;
+          transformed += vec3(there * by.xy, by.z);
+          objectNormal = normalize(objectNormal * (1.0 - uLength.x - uLength.y) + vec3(there * n.xy, n.z));
+        }
         vec3 mv = uMove[int(hour + 0.5)]; float by = mv.x * held, a = hour / 24.0 * 6.2831853 + mv.x, c = cos(by), s = sin(by);
         mat2 turned = mat2(c, -s, s, c);
         transformed.xy = turned * transformed.xy + vec2(sin(a), cos(a)) * (isArm ? ${OUT_ARM.toFixed(1)} * uOpen + mv.y : -mv.z * held);
@@ -290,11 +312,11 @@ export async function createView(canvas, base) {
     head: `${perPoint.head} varying float vArm; uniform vec3 uArm; uniform float uGlow;`, color: "diffuseColor.rgb = mix(diffuseColor.rgb, uArm + (1.0 - uArm) * 0.07 * uGlow, vArm);",
     normal: "roughnessFactor = mix(roughnessFactor, 0.48, vArm);",
   });
-  mesh(J.mesh.pla, lit({ color: pla, roughness: 0.48 }, armed("step(0.5, aArm)")));
+  mesh(J.mesh.pla, lit({ color: pla, roughness: 0.48 }, armed("step(0.5, aArm)")), "pla");
   // black parts of an arm: the caps are the ones near the wall (up to 17 mm), the camera sits above 280 mm
-  mesh(J.mesh.black, lit({ color: new THREE.Color(0.012, 0.012, 0.013), roughness: 0.62 }, armed("step(0.5, aArm) * step(position.z, 60.0)")));
-  mesh(J.mesh.steel, lit({ color: 0xb9bbbf, roughness: 0.3, metalness: 1 }, perPoint));
-  mesh(J.mesh.glass, lit({ color: new THREE.Color(0.02, 0.01, 0.05), roughness: 0.06, metalness: 0.4 }, { ...perPoint, spec: "3.0" }));
+  mesh(J.mesh.black, lit({ color: new THREE.Color(0.012, 0.012, 0.013), roughness: 0.62 }, armed("step(0.5, aArm) * step(position.z, 60.0)")), "black");
+  mesh(J.mesh.steel, lit({ color: 0xb9bbbf, roughness: 0.3, metalness: 1 }, perPoint), "steel");
+  mesh(J.mesh.glass, lit({ color: new THREE.Color(0.02, 0.01, 0.05), roughness: 0.06, metalness: 0.4 }, { ...perPoint, spec: "3.0" }), "glass");
   mesh(J.mesh.wire, lit({ color: 0xc9cbd0, roughness: 0.32, metalness: 1, side: THREE.DoubleSide }, {
     uniforms: boardLight, vertexHead: "varying vec3 vP;", vertex: "vP = position;", head: "varying vec3 vP; uniform sampler2D tRoom, tLed;", light: fromBoard, spec: "1.0",
   }));
@@ -465,14 +487,18 @@ export async function createView(canvas, base) {
   }
 
   // the arms once more, one by one, to find out whether the pointer is on them; made when first needed
-  let solid = null;
-  const armShapes = () => (solid ||= legs.map((k) => {
+  let solid = null, solidSize;
+  const armShapes = () => (solid && solidSize === armSize ? solid : (solid?.forEach(({ m }) => { m.geometry.dispose(); m.material.dispose(); }), (solidSize = armSize), (solid = legs.map((k) => {
     const pos = [], a = (k + turn) / PARTS, half = Math.round(a * 24) || 24; // 12 o'clock is 24, 0 means no arm
-    for (const d of [J.mesh.pla, J.mesh.black]) { const { pos: p, idx: i, arm: w } = shape(d); for (let t = 0; t < i.length; t += 3) if (w[i[t]] === half) for (let q = 0; q < 3; q++) pos.push(p[3 * i[t + q]], p[3 * i[t + q] + 1], p[3 * i[t + q] + 2]); }
+    for (const name of ["pla", "black"]) {
+      const d = J.mesh[name], { pos: p, idx: i, arm: w } = shape(d), by = lengths[armSize]?.[name].move, r = ((half - 18) / 12) * Math.PI, c = Math.cos(r), s = Math.sin(r);
+      if (by) for (let q = d.fixed; q < w.length; q++) if (w[q] === half) { const o = ((q - d.fixed) * 3) % by.length; p[3 * q] += (by[o] * c + by[o + 1] * s) / 50; p[3 * q + 1] += (by[o + 1] * c - by[o] * s) / 50; p[3 * q + 2] += by[o + 2] / 50; }
+      for (let t = 0; t < i.length; t += 3) if (w[i[t]] === half) for (let q = 0; q < 3; q++) pos.push(p[3 * i[t + q]], p[3 * i[t + q] + 1], p[3 * i[t + q] + 2]);
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
     return { m: new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), x: Math.sin(a * 2 * Math.PI), y: Math.cos(a * 2 * Math.PI) };
-  }));
+  }))));
   return { name: arms, room, pieces, backs, armShapes, paints, lights, move, hours: legs.map((k) => Math.round(((k + turn) / PARTS) * 24) || 24) };
   };
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -671,6 +697,12 @@ export async function createView(canvas, base) {
       else if ((trip.t += (dt / (calm.matches ? 0.3 : TIME)) * (trip.quick ? 3 : 1)) >= 1) arrive();
       if (trip) pose();
     }
+    if (growth) {
+      moving = true;
+      growth.t = calm.matches ? 1 : Math.min(1, growth.t + dt / 0.65);
+      armLength.value.lerpVectors(growth.from, growth.to, growth.t * growth.t * (3 - 2 * growth.t));
+      if (growth.t === 1) growth = null;
+    }
     step(cam.room, goal.room, "top", 0.3);
     step(cam.room, goal.room, "bottom", 0.3);
     step(lamp, lampGoal, "room", 1e-3, k * 0.45);
@@ -710,6 +742,15 @@ export async function createView(canvas, base) {
     onFrame: (f) => listeners.push(f),
     setBody: (hex) => (bodyColor.value.set(hex), wake()),
     setArms: (hex) => (armColor.value.set(hex), wake()),
+    // "low", "medium" or "long"; now: without the movement
+    setLength: (size, now = false) => {
+      if (size === armSize && !now) return;
+      armSize = size;
+      const to = new THREE.Vector2(+(size === "low"), +(size === "long"));
+      growth = now ? null : { from: armLength.value.clone(), to, t: 0 };
+      if (now) armLength.value.copy(to);
+      wake();
+    },
     // light of the WLED ring: a color (null = aurora), and whether it shines outwards too
     setGlow: (hex, side) => { U.uAurora.value = hex ? 0 : 1; if (hex) U.uLight.value.set(hex); U.uSide.value = side ? 1 : 0; wake(); },
     setClosed: (list) => { U.uShut.value.forEach((v, i) => (list[i] ? v.set((list[i][0] + list[i][1]) / 2, (list[i][1] - list[i][0]) / 2 + (list[i][1] - list[i][0] >= LEN ? 5 : 0)) : v.set(0, -1))); wake(); },
