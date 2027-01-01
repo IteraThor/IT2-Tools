@@ -27,7 +27,7 @@ The address holds the whole setup, so a link opens the same one.
 | `js/scene.js`, `js/parts3d.js`, `js/materials.js` | The parts of a setup and where they sit; loading and small parts; plastic and light |
 | `js/changes.js` | The movement from one setup to the next |
 | `js/assembly.js` | The steps: text, parts, tool, movement, camera |
-| `js/motion.js`, `js/view.js`, `js/post.js`, `js/garage.js`, `js/sound.js` | Timeline; camera and picture; blur and bloom; the room; sounds (off at the start) |
+| `js/motion.js`, `js/view.js`, `js/post.js`, `js/garage.js` | Timeline; camera and picture; blur and bloom; the room |
 | `js/file3mf.js` | The print file: each part with its own tested settings, plates sorted by color |
 | `js/bom.js` | The parts list |
 | `js/main.js` | The page. `window.test` is for checks |

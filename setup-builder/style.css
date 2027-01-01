@@ -20,11 +20,7 @@ h1 a { display: flex; align-items: center; gap: 9px; height: 44px; text-decorati
 h1 a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
 h1 span { font-weight: 400; }
 h1 span::before { content: "/"; margin: 0 9px; opacity: .45; }
-#sound { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: rgb(20 20 22 / .8); margin-left: auto; }
-#sound:hover { background: rgb(60 60 64 / .8); }
-#sound svg { width: 23px; }
-#sound[aria-pressed="true"] .no, #sound[aria-pressed="false"] .yes { display: none; }
-header nav { order: 3; width: 372px; display: flex; gap: 4px; background: rgb(14 14 16 / .86); border-radius: 26px; padding: 4px; }
+header nav { margin-left: auto; width: 372px; display: flex; gap: 4px; background: rgb(14 14 16 / .86); border-radius: 26px; padding: 4px; }
 header nav button { flex: 1; height: 40px; border-radius: 22px; font-weight: 700; letter-spacing: -.01em; }
 header nav button:hover { background: var(--fill); }
 header nav button[aria-current="page"] { background: var(--on); color: #141414; }

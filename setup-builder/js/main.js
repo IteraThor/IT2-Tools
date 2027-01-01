@@ -7,7 +7,6 @@ import { LIGHTS, PLACES, SHAPES, SIZES, START, blocked, fromLink, isOwn, loadRin
 import { change } from "./changes.js";
 import { assemble } from "./assembly.js";
 import { shopping } from "./bom.js";
-import { createSound } from "./sound.js";
 import { clamp, mix, soft } from "./motion.js";
 
 const $ = (id) => document.getElementById(id), canvas = $("stage"), calm = matchMedia("(prefers-reduced-motion: reduce)"), coarse = matchMedia("(pointer: coarse)").matches, narrow = matchMedia("(max-width: 760px)");
@@ -17,7 +16,7 @@ const COLORS = [["Charcoal", "#2B2D31"], ["Black", "#101012"], ["White", "#F4F2E
 const GLOWS = [["Aurora", ""], ["Orange", "#FF5B1F"], ["Red", "#FF2030"], ["Blue", "#2A6CFF"], ["Green", "#20E070"], ["Purple", "#9A40FF"], ["White", "#FFF1DC"]];
 
 async function begin() {
-  const V = createView(canvas, coarse), [picture] = await Promise.all([boardPicture(), loadRings()]), stage = createStage(V.garage, picture), sound = createSound();
+  const V = createView(canvas, coarse), [picture] = await Promise.all([boardPicture(), loadRings()]), stage = createStage(V.garage, picture);
   let s = fromLink(location.hash.slice(1)) || structuredClone(START), now = (await stage.build(s)).home(), old = null, mode = "build", tab = "arms", run = null, story = null, wave = null, clock = 0, still = 0, drag = null, busy = false, want = null, all = false, stepAt = -1, mark = null;
   const lamp = { kind: "lamp", now: { p: [0, 0, 0], q: now.ring.now.q.clone(), f: 1, a: 0, v: 1 }, dirty: false }, view = [0.38, 0.06, 2550, 0, C - 10, 60];
   const wake = () => { still = 0; V.stir = 2; };
@@ -67,7 +66,7 @@ async function begin() {
     let moving = false;
     if (run) {
       const before = run.t, end = run.story ? run.stop : run.T.length; if (run.lead && run.lead.k < 1) { run.lead.k += dt / 1.1; moving = true; }
-      if (!run.story || run.play) { run.t = Math.min(end, run.t + dt); moving = true; for (const [a, n, l] of run.T.sounds) if (a >= before && a < run.t) sound.say(n, l); }
+      if (!run.story || run.play) { run.t = Math.min(end, run.t + dt); moving = true; }
       if (!run.story && old && lamp.now.v < 0.02) stage.setLight(now.light);
       if (run.t >= end) { if (!run.story) finish(); else if (run.play) arrive(); }
       if (run?.story) progress();
@@ -177,7 +176,6 @@ async function begin() {
     if (m === mode) return; while (busy) await new Promise((r) => setTimeout(r, 40)); if (mode === "assemble") endStory(); finish(); dim(null); mode = m; V.back = true; draw(true);
   }
   for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
-  $("sound").onclick = async () => { const yes = !sound.on; await sound.turn(yes); $("sound").setAttribute("aria-pressed", yes); $("sound").title = yes ? "Sound off" : "Sound on"; };
   addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|A)$/.test(e.target.tagName)) return;
     if (mode === "assemble" && e.target !== canvas) { if (e.key === "ArrowRight") toStep(stepAt + 1); else if (e.key === "ArrowLeft") $("back").click(); else if (e.key === " " && e.target.tagName !== "BUTTON") { toggle(); e.preventDefault(); } } else if (locked() && (e.key === "Escape" || (e.key === " " && e.target === canvas))) { finish(); e.preventDefault(); }

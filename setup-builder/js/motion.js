@@ -10,14 +10,13 @@ export const HOME = at(), GONE = at(0, 0, 0, null, 0);
 const q = new Quaternion();
 
 export class Timeline {
-  constructor() { this.tracks = new Map(); this.views = []; this.sounds = []; this.length = 0; }
+  constructor() { this.tracks = new Map(); this.views = []; this.length = 0; }
   // item goes to `to`, from where it was before (or `from`); bow: [x, y, z] the way swings out so far
   move(item, t, d, to, { from, ease = soft, bow } = {}) {
     if (!item) return this;
     let l = this.tracks.get(item); if (!l) this.tracks.set(item, (l = []));
     l.push({ t, d: Math.max(d, 1e-4), from: from || l.at(-1)?.to || HOME, to, ease, bow }); this.length = Math.max(this.length, t + d); return this;
   }
-  sound(t, name, loud = 1) { this.sounds.push([t, name, loud]); return this; }
   view(t, v) { this.views.push([t, v]); return this; }
   pose(t) {
     for (const [item, l] of this.tracks) {

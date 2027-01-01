@@ -76,7 +76,6 @@ export function change(old, now, lamp) {
   } else t += moved ? 1.15 : arms * 0.9;
   if (dark) T.move(lamp, t, 0.7, at(0, 0, 0, null, 1, { v: 1 }));
   T.length = Math.max(T.length, t);
-  for (const [i, l] of T.tracks) for (const m of l) if (/^(part|front|sheet|lid|corona-top|shoe-front|board)$/.test(i.kind) && m.to === HOME && now.items.get(i.id) === i && i.n % 3 === 0) T.sound(m.t + m.d - 0.05, "click", 0.4); else if (/^m4-/.test(i.kind) && i.n === 0 && /0$/.test(i.kind) && m.d > 0.35) T.sound(m.t, "turn", 0.6);
   // old parts that have nothing to do go at once: the new ones stand in the same place
   for (const i of old.items.values()) { const busy = play.has(i) || [...T.tracks.keys()].some((k) => { for (let p = i.parent; p?.kids; p = p.parent) if (p === k && old.items.get(k.id) === k) return true; return false; }); if (!busy) { i.now.f = 0; i.dirty = true; } else if (play.has(i) && !T.tracks.has(i)) { i.meshes.forEach((m) => (m.layers.mask = 0)); } }
   return T;
