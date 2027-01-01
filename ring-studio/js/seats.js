@@ -1,7 +1,7 @@
 // Where the words of a design go when the camera arms stand somewhere else. Designs are made for arms at 1, 5 and
 // 9 o'clock, with words at full hours: 12 and 6 for the big ones, 2, 4, 8 and 10 for small ones.
 
-import { ARMS, LEN, ROUND, within, layoutOf, sceneOf, blocked, hourAt, clockAt, hasHour } from "./ring.js";
+import { ARMS, LEN, ROUND, within, layoutOf, sceneOf, blocked, hourAt, clockAt, hasHour, way } from "./ring.js";
 import { boxOf, copiesOf } from "./art.js";
 import { beside } from "./layout.js";
 
@@ -27,6 +27,27 @@ export function seatsFor(layout, hours) {
 
 // is some copy of this word behind an arm, in a corner or at the opening?
 export const isHidden = (it) => { const w = boxOf(it).w / 2; return copiesOf({ ...it, off: 0 }).some((q) => blocked().some(([m, l]) => Math.abs(wrap(q.u - m)) < w + l)); };
+
+// Where the words of an arrangement go (see PLANS in js/main.js): hour and number of copies, one for each text. Left and
+// right alike, between the arms. "Repeat" is repeatFor.
+export function placesFor(layout, id) {
+  const s = sceneOf(layout), four = s[0] === "4", open = /-(open|wide)$/.test(s), below = /below$/.test(s);
+  const seat = (h, hours) => { const { clock, repeat } = seatsFor(s, hours)(h); return { at: clock, repeat }; };
+  if (id === "one") return [seat(0, open || below ? [0] : [0, 6])];
+  if (id === "two") return [seat(0, [0, 6]), seat(6, [0, 6])];
+  const around = four ? (open ? [9, 3, 6] : below ? [0, 9, 3] : [0, 6, 9, 3]) : open ? [9, 3, 7, 5] : below ? [9, 3, 11, 1] : s === "3-top" ? [6, 10, 2] : [0, 8, 4];
+  return around.map((at) => ({ at, repeat: 1 }));
+}
+// One word as often as it fits evenly, with no copy behind an arm. For the ring that is set.
+export function repeatFor(it) {
+  const four = way.legs.length === 4, w = boxOf(it).w;
+  const [repeat, at] = [[6, 0], [6, 1], [4, 0], [3, 0], [3, 2], [2, 3], [2, 0], [1, 0]].find(([n, h]) => {
+    if (four && n % 3 === 0) return false; // not the same distance to every arm
+    const t = { ...it, rot: 0, off: 0, repeat: n, u: hourAt(h) };
+    return hasHour(h) && copiesOf(t).length === n && (n === 1 || w + 12 < LEN / n) && !isHidden(t);
+  }) || [1, hasHour(0) ? 0 : 6];
+  return { at, repeat };
+}
 
 // The words for another ring. Those the person placed stay at their place on the clock, unless an arm (or a corner, or
 // the opening) is there now: then they go to the nearest free place, if possible away from other words. `home`
