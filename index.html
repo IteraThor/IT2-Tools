@@ -19,6 +19,24 @@
 <body>
 <header>
   <h1><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/></svg>IT2 Tools</h1>
+  <!-- Only English so far. A language that is ready: turn its "li" into a button like English. -->
+  <details class="lang">
+    <summary aria-label="Language: English"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg>English<svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+    <div>
+      <button type="button" lang="en" aria-current="true">English<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+      <p id="later">Coming soon</p>
+      <ul aria-labelledby="later">
+        <li lang="de">Deutsch</li>
+        <li lang="es">Español</li>
+        <li lang="fr">Français</li>
+        <li lang="it">Italiano</li>
+        <li lang="nl">Nederlands</li>
+        <li lang="pl">Polski</li>
+        <li lang="pt">Português</li>
+        <li lang="zh">中文</li>
+      </ul>
+    </div>
+  </details>
 </header>
 
 <main>
@@ -40,5 +58,13 @@
   <div class="tile soon"><p>Coming soon</p></div>
   <div class="tile soon"><p>Coming soon</p></div>
 </main>
+<script>
+  // The language menu closes on a choice, a click next to it, Esc, or when the focus leaves it.
+  const lang = document.querySelector(".lang"), head = lang.querySelector("summary");
+  lang.querySelector("button").onclick = () => { lang.open = false; head.focus(); };
+  addEventListener("pointerdown", e => { if (!lang.contains(e.target)) lang.open = false; });
+  addEventListener("keydown", e => { if (e.key === "Escape" && lang.open) { lang.open = false; head.focus(); } });
+  lang.addEventListener("focusout", e => { if (e.relatedTarget && !lang.contains(e.relatedTarget)) lang.open = false; });
+</script>
 </body>
 </html>

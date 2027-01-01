@@ -8,6 +8,22 @@ body { min-height: 100svh; display: flex; flex-direction: column; gap: var(--gap
 h1 { font-size: 26px; letter-spacing: -.035em; display: flex; align-items: center; gap: 11px; padding: 2px 0 6px; }
 h1 svg { width: 32px; fill: none; stroke: var(--hot); stroke-width: 5; }
 
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lang { position: relative; z-index: 2; font-weight: 700; }
+.lang svg { width: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.lang summary { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 14px; border-radius: 22px; background: rgb(20 20 20 / .07); cursor: pointer; list-style: none; user-select: none; transition: background .15s; }
+.lang summary::-webkit-details-marker { display: none; }
+.lang summary:hover, .lang[open] summary { background: rgb(20 20 20 / .14); }
+.lang .arrow { width: 16px; stroke-width: 2.4; transition: rotate .2s; }
+.lang[open] .arrow { rotate: 180deg; }
+.lang :focus-visible { outline: 3px solid var(--hot); outline-offset: 2px; }
+.lang div { position: absolute; top: calc(100% + 8px); right: 0; width: 210px; padding: 8px; border-radius: 24px; background: var(--ink); color: var(--paper); box-shadow: 0 14px 34px -10px rgb(0 0 0 / .5); }
+.lang button { width: 100%; display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 14px; border: 0; border-radius: 17px; background: rgb(246 243 236 / .11); color: inherit; font: inherit; cursor: pointer; }
+.lang button svg { stroke: var(--hot); stroke-width: 3; }
+.lang p { padding: 14px 14px 4px; font-size: 13px; font-weight: 400; opacity: .72; }
+.lang ul { padding: 0; list-style: none; }
+.lang li { padding: 7px 14px; opacity: .42; cursor: default; user-select: none; }
+
 main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(230px, 1fr); gap: var(--gap); }
 .tile { position: relative; overflow: hidden; border-radius: 28px; padding: 24px 28px; display: flex; flex-direction: column; justify-content: flex-end; color: inherit; text-decoration: none; }
 a.tile { background: var(--ink); color: var(--paper); padding: 0; }
