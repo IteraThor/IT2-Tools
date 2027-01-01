@@ -1,0 +1,51 @@
+/* On top of ring-studio/style.css: the same bars, only what this page has of its own. */
+#tray { flex-wrap: wrap; }
+#text { width: 170px; height: 40px; padding: 0 14px; border: 0; border-radius: 20px; background: var(--hover); font-weight: 700; font-size: 16px; }
+#text::placeholder { color: var(--soft); }
+.size span { color: var(--soft); }
+.size output { min-width: 48px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.size input[type="range"] { width: 84px; }
+#tray .bar .round { width: 40px; }
+#tray .round[aria-pressed="true"] { background: var(--on); color: var(--bar); }
+#hint { padding: 8px 16px; border-radius: 18px; background: var(--bar); color: var(--on); font-weight: 700; text-align: center; max-width: min(100%, 560px); pointer-events: auto; }
+#hint:empty { display: none; }
+#front[aria-pressed="true"] { background: var(--hot); color: var(--onhot); }
+#fonts { bottom: 232px; left: 50%; translate: -50% 0; }
+
+/* everything on the head, then what can be added */
+#items { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 8px; margin-right: 2px; border-right: 1px solid var(--line); }
+#items:empty { display: none; }
+#items button { height: 54px; padding: 0 16px 0 12px; border-radius: 27px; display: flex; align-items: center; gap: 8px; flex: none; max-width: 170px; font-weight: 700; transition: background .15s; }
+#items button b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#items svg { width: 20px; flex: none; }
+#items button:hover { background: var(--hover); }
+#items button[aria-pressed="true"] { background: var(--on); color: var(--bar); }
+.tools button::before { content: "+"; font-size: 20px; margin-right: -5px; color: var(--soft); }
+.tools button:disabled { pointer-events: none; }
+
+#over .room { fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 0 8; opacity: .75; pointer-events: none; }
+#over .turn { cursor: grab; }
+#over g { touch-action: none; }
+body.drop::after { content: "Drop your logo"; position: fixed; inset: 14px; z-index: 8; display: grid; place-items: center; border-radius: 28px; border: 4px dashed var(--hot); background: rgb(20 20 20 / .55); color: #fff; font-size: 28px; font-weight: 700; }
+@media (max-width: 900px) { .tools span { display: inline; } }
+@media (max-width: 700px) {
+  #front { display: none; }
+  .tools span { display: none; }
+  .tools button { padding: 0 12px; height: 46px; }
+  #items button { height: 46px; padding: 0 12px 0 9px; max-width: 120px; }
+  #dock { width: auto; }
+  #tray .bar { max-width: 100%; }
+  #tray .set { display: grid; height: auto; width: 100%; border-radius: 24px; padding: 6px 8px; }
+  #tray .set .size { padding: 0 6px; }
+  #tray .set .size span { width: 52px; }
+  #tray .set .size input { flex: 1; min-width: 0; height: 32px; }
+  #text { width: 120px; }
+  #fonts { bottom: 290px; }
+}
+
+/* the setup behind can be dark or light: everything stands on a bar with a fine edge */
+header h1 { background: var(--bar); color: var(--on); height: 44px; padding: 0 20px 0 12px; border-radius: 22px; }
+header h1, .bar, .solid, #dock, #hint, .pop { box-shadow: 0 0 0 1px rgb(255 255 255 / .09); }
+
+#picker { bottom: 108px; left: 50%; translate: calc(-50% + 190px) 0; }
+@media (max-width: 700px) { #picker { bottom: 78px; translate: -50% 0; } }
