@@ -25,12 +25,21 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
   const plastic = new THREE.MeshStandardMaterial({ color: printed, roughness: 0.5, vertexColors: true }), plain = new THREE.MeshStandardMaterial({ color: printed, roughness: 0.5 });
   const body = new THREE.Mesh(new THREE.BufferGeometry(), plastic), back = new THREE.Mesh(new THREE.BufferGeometry(), plastic);
   group.add(body, back);
+  // while the size changes: the head is still on its way, its neck goes from the leg (stays) to the head (moves along)
+  const way = { uMove: { value: new THREE.Matrix4() }, uNeck: { value: new THREE.Vector2(0, 1) } };
+  plastic.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, way);
+    s.vertexShader = "uniform mat4 uMove; uniform vec2 uNeck;\n" + s.vertexShader
+      .replace("#include <beginnormal_vertex>", "#include <beginnormal_vertex>\nfloat along = smoothstep(uNeck.x, uNeck.y, position.x); objectNormal = normalize(mix(objectNormal, mat3(uMove) * objectNormal, along));")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed = mix(transformed, (uMove * vec4(transformed, 1.0)).xyz, along);");
+  };
+  body.frustumCulled = back.frustumCulled = false;
 
   // --- the setup around it (tools/make_setup.py). Wall, board and ring carry light that was traced for Ring Studio.
   const arms = [group]; // the other two arms have the same head
   const turned = (k) => new THREE.Matrix4().makeRotationZ((-k * 2 * Math.PI) / 3);
   let stands = null, placed = "";
-  for (const k of [1, 2]) { const g = new THREE.Group(); g.matrixAutoUpdate = false; g.visible = false; g.add(new THREE.Mesh(body.geometry, plastic), new THREE.Mesh(back.geometry, plastic)); scene.add(g); arms.push(g); }
+  for (const k of [1, 2]) { const g = new THREE.Group(); g.matrixAutoUpdate = false; g.visible = false; g.add(new THREE.Mesh(body.geometry, plastic), new THREE.Mesh(back.geometry, plastic)); for (const m of g.children) m.frustumCulled = false; scene.add(g); arms.push(g); }
   async function loadSetup() {
     const at = (f) => new URL("../model/" + f, import.meta.url), ok = (r) => { if (!r.ok) throw new Error(r.url); return r; };
     const [J, zip, face] = await Promise.all([fetch(at("setup.json")).then((r) => ok(r).json()), fetch(at("setup.bin")).then((r) => ok(r).arrayBuffer()), new THREE.TextureLoader().loadAsync(new URL("../../ring-studio/model/board.webp", import.meta.url).href)]);
@@ -93,12 +102,22 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
     place(); draw();
   }
   // the head of this size on its leg; lid and camera go with its back
-  let size = "";
+  let size = "", move = null;
+  const top = new THREE.Matrix4(), middleOf = (h) => new THREE.Matrix4().makeBasis(new THREE.Vector3(...h.r), new THREE.Vector3(...h.u), new THREE.Vector3(...h.b)).setPosition(...h.toPart(0, -28, h.height(0, -28)));
+  const now = () => group.matrix.clone().multiply(way.uMove.value); // where the back is at this moment
+  function glide(s) {                // s: 0 = where the head of the size before was, 1 = at its own place
+    const end = group.matrix.clone().multiply(move.middle), p = new THREE.Vector3(), q = new THREE.Quaternion(), p1 = new THREE.Vector3(), q1 = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
+    move.from.decompose(p, q, new THREE.Vector3()); end.decompose(p1, q1, new THREE.Vector3());
+    target.copy(p.lerp(p1, s));
+    way.uMove.value.copy(group.matrix).invert().multiply(new THREE.Matrix4().compose(p, q.slerp(q1, s), one)).multiply(move.middle.clone().invert());
+    if (s === 1) { way.uMove.value.identity(); move = null; }
+    for (const g of arms) { for (const m of g.children) if (m.userData.top) m.matrix.multiplyMatrices(way.uMove.value, top); g.matrixWorldNeedsUpdate = true; }
+  }
   function place() {
     if (!head || placed === size + !!stands) return;
     const [a, b] = stands?.[size] || [232, -361];
     const base = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)).setPosition(b, -20, a);
-    const o = head.toPart(0, 0, head.height(0, -28)), top = new THREE.Matrix4().makeBasis(new THREE.Vector3(...head.r), new THREE.Vector3(...head.u), new THREE.Vector3(...head.b)).setPosition(...o);
+    const o = head.toPart(0, 0, head.height(0, -28)); top.makeBasis(new THREE.Vector3(...head.r), new THREE.Vector3(...head.u), new THREE.Vector3(...head.b)).setPosition(...o);
     arms.forEach((g, k) => { g.matrix.multiplyMatrices(turned(k), base); for (const m of g.children) if (m.userData.top) m.matrix.copy(top); g.matrixWorldNeedsUpdate = true; });
     group.updateMatrixWorld(true);
     target.set(...head.toPart(0, -28, head.height(0, -28))).applyMatrix4(group.matrix);
@@ -127,7 +146,16 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
   }
   const attr = (g, name, a) => g.setAttribute(name, new THREE.BufferAttribute(a, 3));
   function setHead(h, of) {
+    const from = head && size !== of && !matchMedia("(prefers-reduced-motion: reduce)").matches ? now().multiply(middleOf(head)) : null;
     head = h; size = of; place();
+    if (from) {
+      let low = Infinity, neck = Infinity;
+      for (let i = 0; i < h.pos.length; i += 3) low = Math.min(low, h.pos[i]);
+      for (const i of h.loc.keys()) neck = Math.min(neck, h.pos[3 * i]);
+      way.uNeck.value.set(low, neck - 8); // the whole back moves as one piece
+      move = { from, middle: middleOf(h), t: 0, last: 0 };
+      glide(0);
+    }
     if (!h.soft) { // the whole head at once, so that there is no seam around the back; its own points keep these normals
       const { p, out } = soften(h.pos, h.tri), n = 9 * h.patch;
       h.soft = { p: p.slice(n), out: out.slice(n) };
@@ -172,6 +200,7 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
   const ray = new THREE.Raycaster(), hit = (e) => {
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera);
+    if (move) ray.ray.applyMatrix4(group.matrix.clone().multiply(now().invert()));
     const h = ray.intersectObject(back, false)[0];
     return h ? head.toLocal(h.point.applyMatrix4(group.matrix.clone().invert()).toArray()) : null;
   };
@@ -210,6 +239,13 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
       if (t === 1) goal = null;
       want = true;
     }
+    if (move) { // counted in frames drawn: a slow frame makes it wait, not jump
+      const t = performance.now();
+      if (move.last) move.t = Math.min(1, move.t + Math.min(34, t - move.last) / 650);
+      move.last = t;
+      glide(smooth(move.t));
+      want = true;
+    }
     if (!want) return;
     want = false;
     camera.aspect = w / h;
@@ -235,7 +271,7 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
   // a point of the back (frame of the head) in pixels of the page
   const spot = new THREE.Vector3(), project = (x, y) => {
     const E = head.area, h = head.height(Math.min(E[2], Math.max(E[0], x)), Math.min(E[3], Math.max(E[1], y))), r = canvas.getBoundingClientRect();
-    spot.set(...head.toPart(x, y, h)).applyMatrix4(group.matrix).project(camera);
+    spot.set(...head.toPart(x, y, h)).applyMatrix4(way.uMove.value).applyMatrix4(group.matrix).project(camera);
     return [r.left + ((spot.x + 1) / 2) * r.width, r.top + ((1 - spot.y) / 2) * r.height];
   };
   // --- the picture: what is behind the head is out of focus, less so from farther away
@@ -269,5 +305,5 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
   const sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), lens), only = new THREE.Camera();
   sheet.frustumCulled = false;
   frame();
-  return { setHead, setBack, stand, draw, project, loadSetup, setColor: (hex) => { for (const m of [plastic, plain]) m.color.set(hex).lerp(new THREE.Color("white"), 0.035); draw(); } /* black plastic is never quite black */, whole: () => (goal ? goal.dist : dist) > 1200 };
+  return { moving: () => !!move, setHead, setBack, stand, draw, project, loadSetup, setColor: (hex) => { for (const m of [plastic, plain]) m.color.set(hex).lerp(new THREE.Color("white"), 0.035); draw(); } /* black plastic is never quite black */, whole: () => (goal ? goal.dist : dist) > 1200 };
 }

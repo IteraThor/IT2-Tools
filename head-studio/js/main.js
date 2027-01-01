@@ -91,6 +91,7 @@ function check() {                   // what the printer may lose
   clearTimeout(checking);
   checking = setTimeout(() => {
     if (!head) return;
+    if (view.moving()) return check(); // this takes a moment and would stop the movement
     const { lines, gaps } = layers.length ? narrow(layers, head.area) : { lines: 0, gaps: 0 }, it = pick();
     $("hint").textContent = wrong ? "This does not work here. Move something a little." : it?.type === "picture" && !srcOf(it) ? "Nothing is left of the picture. Try Shape, Dark or Light."
       : hidden() ? "Something lies inside an area of the same or greater depth and cannot be seen. Make it deeper than what is around it."
