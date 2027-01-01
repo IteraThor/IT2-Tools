@@ -240,6 +240,9 @@ async function pickArms(arms, place, shape) {
 const PLACES = [{ id: undefined, at: 11, what: "Standard" }, { id: "flipped", at: 6, what: "Turned by 180°" }, { id: "bottom", at: 3, what: "Stand or low ceiling" }, { id: "top", at: 20, what: "Not recommended" }];
 // The other rings. With three arms one of them points at the 3 then, or at the 20 if the ring is open at the bottom.
 const FORMS = [{ id: undefined, name: "Round", what: "All the way round" }, { id: "flat", name: "Flat top", what: "For low ceilings" }, { id: "open", name: "Open top", what: "Nothing at the top" }, { id: "wide", name: "Extra wide top", what: "Open from arm to arm" }, { id: "below", name: "Open bottom", what: "Nothing below" }, { id: "widebelow", name: "Extra wide bottom", what: "Open from arm to arm" }];
+// WLED ring, open top or bottom: the color strip starts at the end of the ring, the hole for its cable sits further along. The extra wide ring is better there
+const wider = (a = art) => (a.wled && FORMS.find((f) => f.id === { open: "wide", below: "widebelow" }[a.shape] && f.id)) || null;
+const STRIP = "The RGB strip is harder to install in this ring. It should start at the end of the ring, but the cable hole is a little further along, so the cable has to be led back to the start.";
 const placeFor = (shape) => (/below$/.test(shape) ? "top" : "bottom");
 const form = () => FORMS.find((f) => f.id === (ARMS[layoutOf(art)].shape));
 // the ring with its arms, small; the straight one stands out
@@ -255,10 +258,17 @@ function openPlaces() {
     const place = f.id ? placeFor(f.id) : back;
     return choice(layoutOf({ ...art, place, shape: f.id }), f === now, f.name, f.what, () => {
       closePops(three || stay ? "places" : ""); // staying open it must not close first, that blinks
-      pickArms(art.arms, place, f.id);
+      const there = pickArms(art.arms, place, f.id);
       if (three || stay) again(0); // the arm below follows the shape
+      else there.then(() => { if (f === form() && wider()) say(`The RGB strip is harder to install in this ring. ${wider().name} is recommended.`, 7000); }); // the menu with the note is closed
     });
   })));
+  const better = wider();
+  if (better) box.append(el("div", { className: "hard", role: "note" }, el("p", { textContent: `${STRIP} We recommend the extra wide one instead.` }), el("button", { textContent: `Use ${better.name.toLowerCase()}`, onclick: () => {
+    closePops(three || stay ? "places" : "");
+    pickArms(art.arms, placeFor(better.id), better.id);
+    if (three || stay) again(0);
+  } })));
   // the round ring can be turned any way, the others have only one
   const arm = PLACES.find((p) => p.id === art.place);
   if (three) box.append(el("h2", { textContent: "Where does one arm point?" }), el("div", { className: `choices${art.shape ? " one" : ""}`, role: "group" }, ...(art.shape
@@ -1101,6 +1111,7 @@ function wledSheet() {
     el("h2", { textContent: `${fronts + backs} parts, ${count.length} plates` }),
     el("p", { textContent: `${fronts} front halves on ${words[count.filter((p) => p.front).length]} plates, ${backs} back halves on ${count.filter((p) => !p.front).length > 1 ? "two more" : "one more"}. Made for ${art.shape ? `the ${form().name.toLowerCase()} ring and ` : ""}${art.arms} cams${art.arms === 3 ? `, one arm at the ${PLACES.find((p) => p.id === art.place).at}` : ""}. The arms go on the parts ${legNames().join(", ").replace(/, ([^,]+)$/, " and $1")}.` }),
     el("p", { textContent: `${bare ? "The front halves have their" : "Every front half has its"} number inside. Seen from the back they run clockwise, like the hours of a clock. The triangle points to the next part.${bare ? " The short end piece has none, it fits only at its own end." : ""} The back halves are all the same, except those for the arms${{ flat: " and the two of the flat top", open: " and the two short end pieces", below: " and the two short end pieces" }[art.shape] || (art.shape ? ", and the two at the ends are different too" : "")}.` }),
+    ...(wider() ? [el("p", { className: "hard", textContent: `${STRIP} We recommend the ring "${wider().name}" (Layout) instead.` })] : []),
     el("p", { textContent: "For the 0.4 mm nozzle. Load the filaments in this order:" }),
     el("ol", { className: "ams" }, ...names.map((c, n) => { const li = el("li", { className: c === "clear" ? "clear" : "" }, el("i"), c === "clear" ? `${n + 1} Clear` : String(n + 1)); if (c !== "clear") li.style.setProperty("--c", c); return li; })),
     el("p", { className: "cost", textContent: `About ${Math.round(hours)} hours for all plates, ${changes} filament changes.` }),
