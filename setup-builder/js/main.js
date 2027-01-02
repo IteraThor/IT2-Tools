@@ -11,6 +11,7 @@ import { clamp, mix, soft } from "./motion.js";
 import { artCost, artOf, fontsChanged, hasOwnFont, newArt, ready, refit, takeArt } from "./ringart.js";
 import { backShape, homeLogo, keepPics, newLogo, takeLogo, urls } from "./headart.js";
 import { createStudio } from "./studio.js";
+import { LOOKS, PAINTS, WOODS, colorFor } from "./walls.js";
 
 const $ = (id) => document.getElementById(id), canvas = $("stage"), calm = matchMedia("(prefers-reduced-motion: reduce)"), coarse = matchMedia("(pointer: coarse)").matches, narrow = matchMedia("(max-width: 760px)");
 const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) if (k in e && k !== "list") e[k] = v; else e.setAttribute(k, v); e.append(...kids.filter((k) => k != null && k !== false)); return e; };
@@ -36,13 +37,14 @@ async function begin() {
   }
   const room = () => { const w = innerWidth, h = innerHeight; if (!narrow.matches) return [0, 56 / h, 1 - ($("panel").offsetWidth + 24) / w, 1]; return [0, 64 / h, 1, 1 - $("panel").offsetHeight / h]; };
   V.free = room(); V.now = [...V.free];
-  const colorNow = () => { const c = s.color, get = { arm: c.arm, lid: c.lid, ring: c.ring, shroud: c.shroud }; return get; };
+  const colorNow = () => { const c = s.color, get = { arm: c.arm, lid: c.lid, ring: c.ring, shroud: c.shroud, wall: c.wall }; return get; };
   function paintColors(fade = true) {
     const c = colorNow(); let any = false; if (wave) endWave(); for (const k in slots) { const q = slots[k]; if (q.b.value.getHexString() !== c[k].slice(1).toLowerCase()) { q.a.value.copy(q.b.value); q.b.value.set(c[k]); any = true; } }
+    { const q = U.uLook.value, n = Object.keys(LOOKS).indexOf(s.look); if (q.y !== n) { q.set(q.y, n); any = true; } }
     { const q = slots.ring.b.value; stage.setTags(0.3 * q.r + 0.6 * q.g + 0.1 * q.b < 0.16); }
     U.uRainbow.value = s.glow ? 0 : 1; U.uGlow.value.set(s.glow || "#ffffff"); if (any && fade && !calm.matches) wave = { t: 0 }; else endWave(); wake();
   }
-  function endWave() { wave = null; U.uWave.value.x = -1e5; for (const k in slots) slots[k].a.value.copy(slots[k].b.value); }
+  function endWave() { wave = null; U.uWave.value.x = -1e5; U.uLook.value.x = U.uLook.value.y; for (const k in slots) slots[k].a.value.copy(slots[k].b.value); }
   let hush = 0, work = 0;                        // brighter while things are being put together
   function light() {
     { const c = slots.arm.b.value, l = 1 - Math.min(1, 0.3 * c.r + 0.6 * c.g + 0.1 * c.b), on = heads.busy && V.meet ? V.meet.k : 0; U.uLift.value = 0.045 * Math.max(V.lamp, on) * l ** 6; V.soft = mix(1, 0.2 + 0.8 * l, Math.max(on, seen != null ? 1 : 0)); }      // white heads need less light, dark ones more
@@ -114,6 +116,8 @@ async function begin() {
   function recolor(k, c) { s = structuredClone(s); if (k === "glow") s.glow = c; else s.color[k] = c; if (k === "ring") s = refit(s); now.s = s; now.art?.recolor(s); if (want) want = s; save(); }
   function paintPart(k, c) { recolor(k, c); paintColors(); draw(); }
 
+  function pickLook(k) { if (k === s.look) return; s = structuredClone(s); s.color.wall = colorFor(s.look, k, s.color.wall); s.look = k; now.s = s; if (want) want = s; save(); paintColors(); draw(); }
+
   // ---------- own designs: a studio lies over the picture, this page keeps what comes out
   async function rebuild(w, live) { const built = (await stage.build(w, live)).home(); now.free(); now = built; stage.setLight(now.light); paintColors(false); last = performance.now(); }
   // the studio draws through this page: shoot() right when its own picture would come, so boxes and handles of its page fit to it
@@ -166,7 +170,7 @@ async function begin() {
   const TABS = {
     arms: ["Arms", () => [group("Cams", "two", [3, 4].map((n) => choice("cams", n, `${n} cams`))), group("Length of the arms", "three", Object.entries(SIZES).map(([k, v]) => choice("size", k, v.name, el("small", { textContent: `${v.mm} mm` }))), "Height from the wall to the top of the head."), mine("heads", "logo", "It is in the print file, cut into the back of every head.", "Your own logo, words or frame, cut into the back of every head."), group("Screws hold in", "two", [choice("kind", "insert", "Heat inserts"), choice("kind", "tapping", "Plastic")], s.kind === "insert" ? "Brass threads, pressed in with a soldering iron. Lasts through many changes." : "The screws cut their own thread. No soldering iron needed."), group("One arm points at the", "four", ["", "flipped", "bottom", "top"].map((k) => choice("place", k, s.cams === 4 ? PLACES[k] : pic(where(k), PLACES[k]))), s.cams === 4 ? "4 cams always stand as an X." : "")]],
     light: ["Light", () => [group("Light", "two", Object.entries(LIGHTS).map(([k, v]) => choice("light", k, v)), { ring: "Printed ring for a white LED strip.", wled: "Two lights in one: white for the board, color to the outside.", corona: "Your Corona on printed adapters.", plasma: "Your Plasma, screwed straight to the arms." }[s.light]), isOwn(s) && mine("ring", "art", "It is in the print file, in its colors.", "Your own words, patterns and colors, printed into the front."), group("Shape of the ring", "three", Object.entries(SHAPES).map(([k, v]) => choice("shape", k, pic(icon(SHAPE[k]), v)))), group("Shroud", "two", [choice("shroud", false, "Without"), choice("shroud", true, "With shroud")], "White screen between ring and wall. Softer light, and the cams see nothing behind it.")]],
-    wall: ["Wall", () => [group("Arms screwed to", "two", [choice("wall", "wall", "The wall"), choice("wall", "plate", "Baseplate")], s.wall === "plate" ? "<b>In development.</b> The picture only shows where it will be. It is not in the print file yet." : "Two screws per arm."), group("Board hangs on", "two", [choice("mount", "plain", "Its own hanger"), choice("mount", "rotating", "Rotating mount")], s.wall === "plate" ? "Rotating mount: lift the board, turn it, put it back." : "The rotating mount needs the baseplate.")]],
+    wall: ["Wall", () => [group("Your wall", "two", Object.entries(LOOKS).map(([k, v]) => el("button", { type: "button", "aria-pressed": String(s.look === k), "data-key": `look:${k}`, textContent: v.name, onclick: () => pickLook(k) })), "Only for the picture, to see how it fits your room."), swatches("wall", LOOKS[s.look].woods ? "Wood" : "Color of the wall", LOOKS[s.look].woods ? WOODS : PAINTS), group("Arms screwed to", "two", [choice("wall", "wall", "The wall"), choice("wall", "plate", "Baseplate")], s.wall === "plate" ? "<b>In development.</b> The picture only shows where it will be. It is not in the print file yet." : "Two screws per arm."), group("Board hangs on", "two", [choice("mount", "plain", "Its own hanger"), choice("mount", "rotating", "Rotating mount")], s.wall === "plate" ? "Rotating mount: lift the board, turn it, put it back." : "The rotating mount needs the baseplate.")]],
     colors: ["Colors", () => [swatches("arm", "Arms"), swatches("lid", s.shroud || true ? "Lids and shoes" : ""), isOwn(s) ? swatches("ring", "Light ring") : s.light === "corona" && swatches("ring", "Corona adapters"), s.shroud && swatches("shroud", "Shroud"), s.light === "wled" && swatches("glow", "Color light", GLOWS), el("p", { className: "note", textContent: "Words, patterns and logos of your own: for the heads under Arms, for the ring under Light." })]],
   };
   function foot() { const t = totals(s); return el("footer", {}, el("dl", {}, ...[["Height", `${t.mm} mm`], ["Plastic", weight(t.g)], ["Print time", `${Math.round(t.min / 60)} h`]].map(([a, b]) => el("div", {}, el("dt", { textContent: a }), el("dd", { textContent: b })))), el("button", { type: "button", className: "main", textContent: "Parts and print file", onclick: () => setMode("parts") })); }

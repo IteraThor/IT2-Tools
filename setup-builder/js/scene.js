@@ -10,6 +10,7 @@ import * as M from "./materials.js";
 import { HOME } from "./motion.js";
 import { dress, ready } from "./ringart.js";
 import { dressHead } from "./headart.js";
+import { WALL, WALL_COLOR, WALL_HEAD, WALL_TILT } from "./walls.js";
 
 export const C = 640, AXIS = 375.38, JOINT = [-12, 163, 0];       // JOINT: the head turns around its hook, at the back of the leg
 export const HEADSCREW = [6.3, 171.52, 11], RINGSCREW = [17.55, 159.71, 7.95], CORONASCREW = [14.1, 159.71, 7.95], PLASMASCREW = [12.77, 159.71, 7.95], M2 = [[-14, -8], [14, -36]], FOOT = [[25.03, 3.2, -13.33], [-24.97, 3.2, 13.33]];
@@ -64,12 +65,15 @@ const STRIP = (ring) => new THREE.ShaderMaterial({
 export function createStage(garage, picture) {
   const hang = new THREE.Group(); hang.position.y = C; garage.scene.add(hang);
   const lamp = { uBoard: { value: null }, uWall: { value: null }, uSurround: { value: null } };
-  const lit = (opts, name, from) => M.shaded(opts, name, (s) => { Object.assign(s.uniforms, lamp); s.fragmentShader = s.fragmentShader.replace("uniform float uLed;", "uniform float uLed; uniform sampler2D uBoard, uWall, uSurround;").replace("vec3 fromRing", `${from}\n vec3 fromRing`).replace("0.15 + 0.035 * vAo)", "0.0 + light)"); });
+  const lit = (opts, name, from, more) => M.shaded(opts, name, (s) => { Object.assign(s.uniforms, lamp); s.fragmentShader = s.fragmentShader.replace("uniform float uLed;", "uniform float uLed; uniform sampler2D uBoard, uWall, uSurround;").replace("vec3 fromRing", `${from}\n vec3 fromRing`).replace("0.15 + 0.035 * vAo)", "0.0 + light)"); more?.(s); });
   const ONBOARD = "float light = texture2D(uBoard, (vP.xy + 2.3) / 456.7 + 0.5).r * 2.5;";
   const boardMat = lit({ map: picture, roughness: 0.92, specularIntensity: 0.5 }, "board", ONBOARD), wireMat = lit({ color: "#c9cbd0", metalness: 1, roughness: 0.32, side: THREE.DoubleSide }, "onboard", ONBOARD), numberMat = lit({ color: "#f1f0ec", roughness: 0.36 }, "onboard", ONBOARD);
   const foamMat = lit({ color: "#1c1c1e", roughness: 0.75, side: THREE.DoubleSide }, "foam", "float light = texture2D(uSurround, vec2(atan(vP.x, vP.y) / 6.2831853, 0.4)).r * 1.1 * smoothstep(-0.2, 1.0, vN.z);");
-  const wallMat = lit({ color: "#3a3c41", roughness: 0.9, specularIntensity: 0.3 }, "wall", `vec2 wq = vP.xy / 1575.0 + 0.5; float light = texture2D(uWall, wq).r * 9.0 * step(0.5, vN.z);
-    { float far = max(0.0, length(vP.xy) - 366.0); reflectedLight.directDiffuse += glowAt(vP.xy) * uColor * 0.62 * pow(1.0 + far * far / 32000.0, -1.5) * smoothstep(320.0, 380.0, length(vP.xy)) * smoothstep(0.0, 60.0, far + 30.0) * step(0.5, vN.z) * (diffuseColor.rgb + 0.12); }`);
+  const wallMat = lit({ color: "#ffffff", roughness: 0.9, specularIntensity: 0.3 }, "wall", `vec2 wq = vP.xy / 1575.0 + 0.5; float off = max(1.0, max(abs(vP.x), abs(vP.y)) / 780.0), light = texture2D(uWall, wq).r * 9.0 * step(0.5, vN.z) / (off * off * off);
+    { float far = max(0.0, length(vP.xy) - 366.0); reflectedLight.directDiffuse += glowAt(vP.xy) * uColor * 0.62 * pow(1.0 + far * far / 32000.0, -1.5) * smoothstep(320.0, 380.0, length(vP.xy)) * smoothstep(0.0, 60.0, far + 30.0) * step(0.5, vN.z) * (diffuseColor.rgb + 0.12); }`, (s) => {
+    Object.assign(s.uniforms, { uWallA: M.slots.wall.a, uWallB: M.slots.wall.b, uLook: M.U.uLook, uWave: M.U.uWave });
+    s.fragmentShader = s.fragmentShader.replace("void main() {", `${WALL_HEAD}\nvoid main() {`).replace("#include <color_fragment>", WALL_COLOR).replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor += wallRough;").replace("#include <normal_fragment_maps>", WALL_TILT);
+  });
   const plasmaMat = M.shaded({ color: "#101113", roughness: 0.38 }), coronaMat = M.shaded({ color: "#17181b", roughness: 0.42 }), diffuser = M.shaded({ color: "#e8eaec", roughness: 0.6 }, "diffuser", (s) => { s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\ntotalEmissiveRadiance += ${M.LED} * uLed * 4.5;`); });
   const pcb = M.shaded({ color: "#0d2b1c", roughness: 0.45 }), holo = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uFade: { value: 1 } }, vertexShader: "varying vec3 vP, vNo; void main() { vP = position; vNo = normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: "varying vec3 vP, vNo; uniform float uFade; void main() { vec2 g = abs(fract(vP.xy / 20.0 + 0.5) - 0.5) * 20.0, w = fwidth(vP.xy); float l = max(1.0 - smoothstep(0.25, 0.25 + w.x * 1.5, g.x), 1.0 - smoothstep(0.25, 0.25 + w.y * 1.5, g.y)); float edge = 1.0 - step(0.5, abs(vNo.z)); gl_FragColor = vec4(vec3(0.42, 0.66, 0.9) * (0.35 + 0.7 * edge + 0.4 * l), uFade * (0.16 + 0.34 * edge + 0.16 * l)); }" });
@@ -90,7 +94,7 @@ export function createStage(garage, picture) {
 
     // wall, baseplate, board
     const plate = s.wall === "plate";
-    add("wall", hang, [[(wired ??= { wall: P.box(1180, 1180, 30, 14) }).wall, wallMat]], { p: [0, 0, plate ? -39 : -15] });
+    add("wall", hang, [[(wired ??= { wall: P.box(WALL.w, WALL.h, WALL.d).translate(0, WALL.h / 2 - C, 0) }).wall, wallMat]], { p: [0, 0, plate ? -39 : -15] });
     if (plate) add("plate", hang, [[hologram(angles), holo]], { flat: true }).meshes[0].own = true;
     if (s.mount === "rotating") {
       add("mount-cradle", hang, [[F.mount.mesh["mount-cradle"], M.printed("arm")]]); add("mount-hook", hang, [[F.mount.mesh["mount-hook"], M.printed("arm")]]);

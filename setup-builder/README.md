@@ -43,6 +43,7 @@ device (the newest 30 logos, IndexedDB `it2-setup-builder`); who opens the link 
 | `js/headart.js` | Design of the heads: the real back with everything cut in, in the picture and in the print file; the logo files |
 | `js/studio.js` | Ring Studio and Head Studio as layers: loading, flight, camera, from one to the other, back button |
 | `js/ringart.js`, `js/artlink.js` | Design of the ring: on the picture, in the print file, its colors and time; packed into the link and checked |
+| `js/walls.js` | The wall: paint, plaster, concrete, brick, acoustic panels, their colors, drawn in the shader without pictures. New surfaces go at the end of `LOOKS`, the link counts them |
 | `js/file3mf.js` | The print file: each part with its own tested settings, plates sorted by color |
 | `js/bom.js` | The parts list |
 | `js/main.js` | The page. `window.test` is for checks |

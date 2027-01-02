@@ -50,7 +50,7 @@ section .note { margin-top: 9px; }
 .tabs button[aria-selected="true"] { color: var(--on); font-weight: 700; }
 .tabs button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 12px -1px; height: 3px; background: var(--hot); }
 .two, .three, .four { display: grid; gap: 8px; }
-.two { grid-template-columns: 1fr 1fr; } .three { grid-template-columns: repeat(3, 1fr); } .four { grid-template-columns: repeat(4, 1fr); }
+.two { grid-template-columns: 1fr 1fr; } .two button:last-child:nth-child(odd) { grid-column: 1 / -1; } .three { grid-template-columns: repeat(3, 1fr); } .four { grid-template-columns: repeat(4, 1fr); }
 section .wide { width: 100%; font-weight: 700; }
 section .two button, section .three button, section .four button, section .wide, .small button { min-height: 48px; padding: 8px 6px; border-radius: 12px; background: var(--fill); line-height: 1.2; transition: background .15s, color .15s; }
 section button small { display: block; font-size: 12px; color: var(--soft); margin-top: 2px; }

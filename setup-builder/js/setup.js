@@ -2,12 +2,13 @@
 // the assembly all read from here, so they cannot disagree.
 import { ARMS, layoutOf } from "../../ring-studio/js/ring.js";
 import { clean, cleanLogo, pack, unpack } from "./artlink.js";
+import { LOOKS } from "./walls.js";
 
 export const SIZES = { low: { name: "Small", mm: 269 }, medium: { name: "Medium", mm: 319 }, long: { name: "Large", mm: 369 } };   // total height, measured on the models
 export const LIGHTS = { ring: "IT2 light ring", wled: "IT2 WLED ring", corona: "Target Corona", plasma: "Winmau Plasma" };
 export const SHAPES = { "": "Round", flat: "Flat top", open: "Open top", wide: "Extra wide open top", below: "Open bottom", widebelow: "Extra wide open bottom" };
 export const PLACES = { "": "11", flipped: "6", bottom: "3", top: "20" };      // the segment one of three arms points at
-export const START = { cams: 3, size: "medium", kind: "insert", light: "ring", shape: "", place: "", shroud: false, wall: "wall", mount: "plain", color: { arm: "#2B2D31", lid: "#FF5B1F", ring: "#2B2D31", shroud: "#F4F2EC" }, glow: "", art: null, logo: null };   // art: the design of an IT2 ring (ringart.js), logo: that of the heads (headart.js), null = plain
+export const START = { cams: 3, size: "medium", kind: "insert", light: "ring", shape: "", place: "", shroud: false, wall: "wall", mount: "plain", look: "paint", color: { arm: "#2B2D31", lid: "#FF5B1F", ring: "#2B2D31", shroud: "#F4F2EC", wall: LOOKS.paint.color }, glow: "", art: null, logo: null };   // look: what the wall is made of (walls.js), art: the design of an IT2 ring (ringart.js), logo: that of the heads (headart.js), null = plain
 export const isOwn = (s) => s.light === "ring" || s.light === "wled";
 
 // What does not go together, with the reason people see. null = fine
@@ -39,11 +40,11 @@ export const arms = (s) => { const { legs, turn } = ARMS[layout(s)]; return legs
 
 // Setup in the address: short, and old links stay readable
 const LIST = { cams: [3, 4], size: Object.keys(SIZES), kind: ["insert", "tapping"], light: Object.keys(LIGHTS), shape: Object.keys(SHAPES), place: Object.keys(PLACES), shroud: [false, true], wall: ["wall", "plate"], mount: ["plain", "rotating"] };
-export const toLink = (s) => Object.entries(LIST).map(([k, l]) => l.indexOf(s[k])).join("") + "-" + ["arm", "lid", "ring", "shroud"].map((k) => s.color[k].slice(1).toLowerCase()).join("-") + (s.glow ? "-" + s.glow.slice(1).toLowerCase() : "") + (s.art && isOwn(s) ? "." + pack(clean(s.art)) : "") + (s.logo ? "~" + pack(cleanLogo(s.logo)) : "");
+export const toLink = (s) => Object.entries(LIST).map(([k, l]) => l.indexOf(s[k])).join("") + "-" + ["arm", "lid", "ring", "shroud"].map((k) => s.color[k].slice(1).toLowerCase()).join("-") + (s.glow ? "-" + s.glow.slice(1).toLowerCase() : "") + (s.look === START.look && s.color.wall === START.color.wall ? "" : `_${Object.keys(LOOKS).indexOf(s.look)}${s.color.wall.slice(1).toLowerCase()}`) + (s.art && isOwn(s) ? "." + pack(clean(s.art)) : "") + (s.logo ? "~" + pack(cleanLogo(s.logo)) : "");
 export function fromLink(text) {
-  const m = /^([0-9]{9})((?:-[0-9a-f]{6}){4,5})(?:\.([\w-]{1,12000}))?(?:~([\w-]{1,12000}))?$/.exec(text || ""); if (!m) return null;
+  const m = /^([0-9]{9})((?:-[0-9a-f]{6}){4,5})(?:_([0-9])([0-9a-f]{6}))?(?:\.([\w-]{1,12000}))?(?:~([\w-]{1,12000}))?$/.exec(text || ""); if (!m) return null;
   const s = structuredClone(START), c = m[2].slice(1).split("-").map((q) => "#" + q.toUpperCase());
-  Object.entries(LIST).forEach(([k, l], i) => { s[k] = l[+m[1][i]] ?? s[k]; }); ["arm", "lid", "ring", "shroud"].forEach((k, i) => (s.color[k] = c[i])); s.glow = c[4] || ""; s.art = m[3] ? unpack(m[3], clean) : null; s.logo = m[4] ? unpack(m[4], cleanLogo) : null;
+  Object.entries(LIST).forEach(([k, l], i) => { s[k] = l[+m[1][i]] ?? s[k]; }); ["arm", "lid", "ring", "shroud"].forEach((k, i) => (s.color[k] = c[i])); s.glow = c[4] || ""; if (m[4]) { s.look = Object.keys(LOOKS)[+m[3]] || s.look; s.color.wall = "#" + m[4].toUpperCase(); } s.art = m[5] ? unpack(m[5], clean) : null; s.logo = m[6] ? unpack(m[6], cleanLogo) : null;
   return settle(s, "shape")[0];
 }
 

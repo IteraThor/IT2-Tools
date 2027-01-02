@@ -3,8 +3,8 @@
 import * as THREE from "../../ring-studio/vendor/three.module.js";
 
 const color = (c) => ({ value: new THREE.Color(c) });
-export const slots = Object.fromEntries(["arm", "lid", "ring", "shroud"].map((k) => [k, { a: color("#888"), b: color("#888") }]));
-export const U = { uLed: { value: 0 }, uWave: { value: new THREE.Vector2(-1e5, 160) }, uGlow: color("#ff5b1f"), uRainbow: { value: 0 }, uColor: { value: 0 }, uTime: { value: 0 }, uScreen: { value: 0 }, uSheen: { value: 0.0025 }, uLift: { value: 0 } };   // uScreen: 1 = a shroud stands between the ring and the outside; uSheen: what every part throws back, whatever its color; uLift: dark arms a little lighter while somebody looks at a head, or nothing of the design could be seen
+export const slots = Object.fromEntries(["arm", "lid", "ring", "shroud", "wall"].map((k) => [k, { a: color("#888"), b: color("#888") }]));
+export const U = { uLed: { value: 0 }, uWave: { value: new THREE.Vector2(-1e5, 160) }, uLook: { value: new THREE.Vector2() }, uGlow: color("#ff5b1f"), uRainbow: { value: 0 }, uColor: { value: 0 }, uTime: { value: 0 }, uScreen: { value: 0 }, uSheen: { value: 0.0025 }, uLift: { value: 0 } };   // uScreen: 1 = a shroud stands between the ring and the outside; uSheen: what every part throws back, whatever its color; uLift: dark arms a little lighter while somebody looks at a head, or nothing of the design could be seen
 export const LED = "vec3(1.0, 0.95, 0.86)", SCALE = 680;           // color of the white strip; light on a part when it is on
 
 // centroid: on a sliver of a triangle the numbers would otherwise run far beyond those of its corners, and one pixel would shine like a lamp
