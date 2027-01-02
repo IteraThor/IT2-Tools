@@ -220,7 +220,7 @@ function openPlaces() {
     el("h2", { textContent: "Your setup" }),
     first ? el("p", { className: "sub", textContent: "Choose what you have. You can change it later." }) : null,
     el("div", { className: "seg", role: "group", "aria-label": "Kind of ring" }, tab("normal", "Normal", !art.wled, () => pickKind(false)), tab("wled", "WLED", !!art.wled, () => pickKind(true))),
-    el("p", { className: "what", textContent: art.wled ? "With a color strip inside that lights up the front and the outside." : "The standard light ring." }),
+    art.wled ? el("div", { className: "switches", role: "group", "aria-label": "Light" }, ...lightSwitches()) : null,
     el("div", { className: "seg", role: "group", "aria-label": "Number of cameras" }, ...[3, 4].map((n) => tab(`cams${n}`, `${n} cams`, art.arms === n, () => pickArms(n, art.place, art.shape)))),
     el("div", { className: "shapes", role: "group", "aria-label": "Ring shape" }, ...FORMS.map(tile)),
     el("p", { className: "what", textContent: `${now.what}.${three && art.shape ? ` One arm points at the ${arm.at}${arm.id === "top" ? ", which works but is not recommended" : ""}.` : ""}` }),
@@ -299,7 +299,11 @@ function setColor(i, c) {
   chips();
 }
 // The light of the WLED ring: where it comes out, and its color. The color is only in the picture, the real one is set in WLED.
+// The switches are in "Your setup", where people look for them, and with the color in the menu of the light.
+const lightSwitches = () => [["Front light", frontOn(), "front"], ["Outside light, on the wall", sideOn(), "side"]].map(([label, on, name]) =>
+  el("button", { className: "same", "data-key": `light-${name}`, "aria-pressed": String(on), onclick: () => setLight(name, !on) }, el("span", { textContent: label }), el("i")));
 function setLight(name, on) {
+  const inSetup = !$("places").hidden;
   if (on) delete art[name]; else { art[name] = false; delete art[name === "front" ? "side" : "front"]; }
   setLine(art);
   // a design that needs the whole front makes way for Shift, and comes back if that is still there
@@ -314,7 +318,7 @@ function setLight(name, on) {
   commit();
   spools();
   tray();
-  openGlow();
+  if (inSetup) openPlaces(); else openGlow();
   showLight(name);
 }
 // The band around the outside is hidden from the front: the view turns to the side, unless it stands there already. The
@@ -333,9 +337,8 @@ function showLight(name) {
 function openGlow() {
   closePops("picker");
   const box = $("picker"), set = (c) => { if (c) art.glow = c; else delete art.glow; repaintAll(); chips(); spools(); commit(); openGlow(); };
-  const where = (label, on, name) => el("button", { className: "same", "aria-pressed": String(on), onclick: () => setLight(name, !on) }, el("span", { textContent: label }), el("i"));
   box.replaceChildren(el("p", {}, el("b", { textContent: "Light" })),
-    where("Front", frontOn(), "front"), where("Outside, on the wall", sideOn(), "side"),
+    ...lightSwitches(),
     el("p", { className: "sub" }, el("b", { textContent: "Color" }), el("span", { textContent: "Preview, you set it in WLED" })),
     el("div", { className: "colors lights" }, ...GLOWS.map(([n, c]) => el("button", { title: n, "aria-label": n, "aria-pressed": String(c === (art.glow || null)), style: `background:${c || `conic-gradient(${AURORA.join()})`}`, onclick: () => set(c) }))));
   box.hidden = false;
