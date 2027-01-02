@@ -1,7 +1,7 @@
 // State, bars and saving.
 import { loadHead, loadSettings, SIZES, SIZE_NAME, KIND_NAME } from "./head.js";
-import { carve, whole, isClosed } from "./carve.js";
-import { FONTS, SHAPES, fromText, fromShape, readPicture, guessTake, fromPicture } from "./source.js";
+import { BASE, MOST, cutInto, first, keyOf, label, meshOf, sourceOf, valid } from "./design.js";
+import { FONTS, SHAPES, readPicture, guessTake } from "./source.js";
 import { fit, boundsOf, turned, toHead, fromHead, roomOf, layersOf, narrow } from "./place.js";
 import { createView } from "./view.js";
 import { build3mf } from "./file3mf.js";
@@ -16,10 +16,14 @@ const ICON = {
   mirror: '<path d="M12 4v16M9 7l-5 10h5zM15 7l5 10h-5z"/>', center: '<path d="M12 3v5M12 16v5M3 12h5M16 12h5"/><circle cx="12" cy="12" r="1.5"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 5.5A2.5 2.5 0 0 0 13.500 4H7a3 3 0 0 0-3 3v6.500A2.500 2.500 0 0 0 5.500 16"/>', bin: '<path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 12.500h9l1-12.500M10.500 11v5M13.500 11v5"/>',
 };
 
-const KEY = "it2-head-studio-2", MOST = 8;
-const BASE = { type: "text", text: "", font: "Righteous", space: 0, pic: "", name: "", take: "shape", limit: 0.5, shape: "box", ratio: 1.6, line: 1.2, filled: false, mirror: false, mm: 14, turn: 0, x: 0, y: 0, depth: 0.6 };
-let state = { size: "medium", kind: "insert", color: "#7C7F84", items: [{ ...BASE, id: 1, text: "IT2", mm: 22, x: 2 }] };
-const pics = new Map(), urls = new Map(); // drawings people brought, by name; the same as text for the browser's storage
+// Inside the Setup Builder the page is a layer over it: size, screw holes and colors come from the setup, the design goes back to it, and
+// the setup prints it. host = { pics, see, change(art), done(), ready(api), failed() }, put on the frame there.
+// The page is see-through then: see = the picture of the builder (view.js).
+const host = (() => { try { return (parent !== window && frameElement?.studio) || null; } catch { return null; } })();
+if (host) document.documentElement.classList.add("inside");
+const KEY = "it2-head-studio-2";
+let state = { size: "medium", kind: "insert", color: "#7C7F84", items: first() };
+const pics = new Map(), urls = host?.pics || new Map(); // drawings people brought, by name; the same as text for the browser's storage
 const srcs = new Map();              // id of an item -> { key, src }
 let chosen = 0, front = false, head = null, layers = [];
 const pick = () => state.items.find((i) => i.id === chosen), srcOf = (it) => srcs.get(it.id)?.src || null;
@@ -35,10 +39,12 @@ function commit() {
   last = now; steps(); store();
 }
 function store() {
+  if (host) return host.change(art());
   const used = {};
   for (const i of state.items) if (i.pic && urls.has(i.pic)) used[i.pic] = urls.get(i.pic);
   try { localStorage.setItem(KEY, JSON.stringify({ state, pics: used })); } catch { /* blocked or full: starts fresh next time */ }
 }
+const art = () => ({ items: structuredClone(state.items), color: state.color });
 const keep = () => { clearTimeout(later); later = setTimeout(commit, 400); };
 const steps = () => { $("undo").disabled = !past.length; $("redo").disabled = !next.length; };
 async function step(from, to) {
@@ -53,12 +59,12 @@ async function step(from, to) {
   if (kind !== state.size + state.kind) await changeHead();
   refresh(); if (!$("sheet").hidden) sheet();
 }
-const valid = (i) => i && ["text", "picture", "shape"].includes(i.type) && Object.keys(BASE).every((k) => typeof i[k] === typeof BASE[k]) && Number.isInteger(i.id);
+const readUrl = async (url) => readPicture(new File([await (await fetch(url)).blob()], "logo.png", { type: "image/png" }));
 async function restore() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
     if (!s || !SIZES.includes(s.state.size) || !KIND_NAME[s.state.kind]) return;
-    for (const [n, url] of Object.entries(s.pics || {})) try { pics.set(n, await readPicture(new File([await (await fetch(url)).blob()], "logo.png", { type: "image/png" }))); urls.set(n, url); } catch { /* leave it out */ }
+    for (const [n, url] of Object.entries(s.pics || {})) try { pics.set(n, await readUrl(url)); urls.set(n, url); } catch { /* leave it out */ }
     state = { size: s.state.size, kind: s.state.kind, color: /^#[0-9a-f]{6}$/i.test(s.state.color) ? s.state.color : state.color, items: s.state.items.filter((i) => valid(i) && (i.type !== "picture" || pics.has(i.pic))).slice(0, MOST) };
   } catch { /* nothing or unreadable: the start design */ }
 }
@@ -70,9 +76,9 @@ let turnOf = 0;
 async function refresh() {           // drawings that changed, then the head
   const mine = ++turnOf;
   for (const it of state.items) {
-    const key = it.type === "text" ? [it.text, it.font, it.space].join("|") : it.type === "picture" ? [it.pic, it.take, it.limit].join("|") : [it.shape, it.ratio, it.line, it.filled, it.mm].join("|");
+    const key = keyOf(it);
     if (srcs.get(it.id)?.key === key) continue;
-    const src = it.type === "text" ? await fromText(it.text, it.font, it.space) : it.type === "picture" ? (pics.has(it.pic) ? fromPicture(pics.get(it.pic), it.take, it.limit) : null) : fromShape(it);
+    const src = await sourceOf(it, pics);
     if (mine !== turnOf) return;
     srcs.set(it.id, { key, src });
   }
@@ -82,10 +88,9 @@ let due = false;
 function soon() { if (due) return; due = true; requestAnimationFrame(() => { due = false; render(); }); }
 function render() {
   if (!head) return;
-  try { layers = layersOf(shown(), head.area); view.setBack(carve(head, layers, ...size())); wrong = false; } catch (e) { console.error(e); wrong = true; }
+  try { layers = layersOf(shown(), head.area); view.setBack(cutInto(head, layers)); wrong = false; } catch (e) { console.error(e); wrong = true; }
   values(); check();
 }
-const size = () => [Math.round((head.area[2] - head.area[0]) * 20), Math.round((head.area[3] - head.area[1]) * 20)];
 let wrong = false, checking = 0;
 function check() {                   // what the printer may lose
   clearTimeout(checking);
@@ -103,12 +108,12 @@ function hidden() {                  // an item that lies fully in others at lea
   return layers.some((a, i) => { const others = layers.filter((b, j) => j !== i && b.height <= a.height); if (!others.length) return false; for (let q = 0; q < a.mask.length; q += 7) if (a.mask[q] > 127.5 && !others.some((b) => b.mask[q] > 127.5)) return false; return true; });
 }
 let stood = false;                   // the view is set once; after that it stays as it is, also for another size
-async function changeHead() {
+async function changeHead(jump) {
   const { size: s, kind } = state;
   try {
     const h = await loadHead(s, kind);
     if (s !== state.size || kind !== state.kind) return;
-    head = h; view.setHead(h, s); if (!stood) view.stand(front, true);
+    head = h; view.setHead(h, s, jump); if (!stood) view.stand(front, true);
     stood = true;
     render();
   } catch (e) { console.error(e); note("The head could not be loaded. Check your connection and try again."); }
@@ -140,6 +145,7 @@ const view = createView($("stage"), {
   },
   onDrop: () => { const it = pick(); if (it) settle(it); commit(); },
   onFrame: () => frame(),
+  see: host?.see,
 });
 const settle = (it) => { const s = srcOf(it); if (s && head) Object.assign(it, (({ x, y }) => ({ x, y }))(fit(it, s, head.area))); };
 function choose(id) { if (id === chosen) return; if (later) commit(); chosen = id; closeFonts(); bars(); tray(); frame(); check(); }
@@ -187,7 +193,6 @@ function bars() {
   for (const b of all("[data-add]")) b.disabled = state.items.length >= MOST;
   $("items").replaceChildren(...state.items.map((it) => el("button", { "aria-pressed": String(it.id === chosen), title: "Change it", onclick: () => { choose(it.id === chosen ? 0 : it.id); if (chosen) near(); } }, icon(ICON[it.type]), el("b", { textContent: label(it) }))));
 }
-const label = (it) => (it.type === "text" ? it.text.trim() || "Text" : it.type === "picture" ? it.name || "Logo" : SHAPES.find(([k]) => k === it.shape)[1]);
 const range = (name, key, [min, max, by], show, set) => {
   const it = pick(), out = el("output"), input = el("input", { type: "range", min, max, step: by, "aria-label": name, oninput: () => { set ? set(+input.value) : (it[key] = +input.value); refresh(); keep(); } });
   input.min = min; input.max = max; input.step = by; input.dataset.of = key;
@@ -300,8 +305,7 @@ export async function makeFile() {
   await refresh();
   const [settings, h] = await Promise.all([loadSettings(), loadHead(state.size, state.kind)]), list = shown(), name = `${SIZE_NAME[state.size]} head - ${KIND_NAME[state.kind]}`;
   if (!list.length) throw new Error("nothing on the head");
-  const w = Math.round((h.area[2] - h.area[0]) * 20), v = Math.round((h.area[3] - h.area[1]) * 20), mesh = whole(h, carve(h, layersOf(list, h.area), w, v));
-  if (!isClosed(mesh)) throw new Error("mesh is open");
+  const mesh = meshOf(h, list);
   const word = list.map((q) => q.it).filter((i) => i.type !== "shape").map(label)[0] || "frame";
   return { bytes: build3mf(mesh, name, state.size, settings, state.color), name: `IT2 ${name} - ${word.replace(/[^\p{L}\p{N} _-]+/gu, " ").trim().slice(0, 30) || "logo"}.3mf` };
 }
@@ -352,12 +356,41 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("pagehide", () => { if (later) commit(); });
 
+// --- inside the Setup Builder
+// shows this design on the heads of this setup, without any movement; resolves with the place of the camera once the picture stands
+async function enter({ art: a, size, kind, arm, angles }) {
+  view.sleep(false); closeSheet(); closePicker(); closeFonts(); clearTimeout(later); later = 0;
+  state = { size, kind, color: arm, items: structuredClone(a.items) }; chosen = 0; front = false; srcs.clear(); past = []; next = [];
+  await restoreFonts();
+  for (const { pic } of state.items) if (pic && !pics.has(pic) && urls.has(pic)) try { pics.set(pic, await readUrl(urls.get(pic))); } catch (e) { console.error(e); }
+  last = JSON.stringify(state); steps(); bars(); tray();
+  view.arrange({ angles }); view.setColor(arm);
+  head = null; await changeHead(true); if (!head) throw new Error("no head");
+  await refresh(); view.stand(false, true);
+  return view.stood();
+}
+// everything closed; resolves with the design. The camera stays, the builder flies on from here
+async function leave() {
+  document.activeElement?.blur?.(); closeSheet(); closePicker(); closeFonts(); choose(0); if (later) commit();
+  return art();
+}
+async function inside() {
+  $("done").onclick = () => host.done();
+  await view.loadSetup();
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.studio = { view, get state() { return state; }, get head() { return head; }, add, choose, take };
+  host.ready({ enter, leave, sleep: () => view.sleep(true) });
+}
+
 // --- start
-await restoreFonts();
-await restore();
-for (const i of state.items) if (isOwn(i.font) && !OWN.includes(i.font)) i.font = FONTS[0];
-view.setColor(state.color);
-last = JSON.stringify(state); steps(); bars(); tray();
-await Promise.all([changeHead(), view.loadSetup().catch((e) => console.error(e))]); // without the setup it works as well
-await refresh();
-$("cover").classList.add("gone");
+if (host) inside().catch((e) => { console.error(e); host.failed(); });
+else await begin();
+async function begin() {
+  await restoreFonts();
+  await restore();
+  for (const i of state.items) if (isOwn(i.font) && !OWN.includes(i.font)) i.font = FONTS[0];
+  view.setColor(state.color);
+  last = JSON.stringify(state); steps(); bars(); tray();
+  await Promise.all([changeHead(), view.loadSetup().catch((e) => console.error(e))]); // without the setup it works as well
+  await refresh();
+  $("cover").classList.add("gone");
+}

@@ -25,7 +25,7 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 - "Isolate text" (`js/space.js`): a smooth outline 2 mm around the letters stays free of art. The gap between two words belongs to it. Where less than 4 mm would remain between it and the edge of the front it runs on to the edge; cut corners are rounded and small leftovers go. On by itself in the busy designs.
 - Each part has its number engraved on the back, 0.4 mm deep (`js/engrave.js`): 12, 1, 2 ... with 3 arms, 12:30, 1:30 ... with 4. Seen from the back they run like a clock, so the ring is put together clockwise from behind. A triangle after each number points to the next higher one. Plates and part names use the same numbers, with a dot (1.30) because Bambu Studio refuses a colon in names.
 - Nozzle: 0.4 mm (0.2 mm layers) or 0.2 mm (0.14 mm layers). `model/settings.json` holds the 0.4 settings and under `fine` what changes for 0.2; made by `tools/nozzle.py`.
-- "Backlit text" (WLED ring, `js/lit.js`, one switch for all words, `art.lit`): letters are clear from the face into the channel, so the color strip lights them. Behind a word the face is flat out to the edge and the outer wall is hollow. The letters always sit at the outer edge, at most 7.2 mm high. In the file these are three more solids per word: flat face, hollow (negative part), letters (last, where solids overlap the later one counts). Numbers from a printed test piece. On an arm the wall stays solid; the page says so.
+- "Backlit text" (WLED ring, `js/lit.js`, one switch for all words, `art.lit`): letters are clear from the face into the channel, so the color strip lights them. Behind a word the face is flat out to the edge and the outer wall is hollow. The letters always sit at the outer edge, up to 7.2 mm high on the normal outline. Bigger ones, up to 12 mm (`LIT_BIG`, size in `it.lit`), make the ring grow outwards behind the word (`grownAt()`), except beside an arm; grown parts get more room on the plates (`withGrown()` in `js/wled3mf.js`). In the file these are three more solids per word: flat face, hollow (negative part), letters (last, where solids overlap the later one counts). Numbers from a printed test piece. On an arm the wall stays solid; the page says so.
 - Own fonts (TTF, OTF, WOFF): read in the browser and kept there, never uploaded; the print file holds only painted surfaces. The licence is up to the person. The 7 built-in fonts may be hosted (`fonts/licenses/`).
 - In the file letters are cut apart from the art behind them (`layersOf` in `js/art.js`), so a line behind a word cannot change the shape of its letters.
 - "Hide UI" (H) shows only the ring; Esc, H or the same button brings the bars back.
@@ -44,6 +44,7 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 | `js/patterns.js` | Designs. `calm` = like a surround, with words; `list` = the loud ones |
 | `js/space.js` | The free outline around words |
 | `js/main.js` | State, bars, typing and placing on the ring |
+| `js/design.js` | What a design makes of a ring: places of words, colors, change to another ring. Also used by the Setup Builder |
 | `js/art.js` | Fonts, words |
 | `js/fit.js` | Joint between two letters |
 | `js/seats.js`, `js/layout.js` | Where words go for each layout of the arms |
@@ -56,6 +57,8 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 | `js/file3mf.js`, `js/print.js` | Print file, time estimate |
 | `js/guide.js`, `js/firsttest.js`, `js/saved.js` | Print guide, its test print, what it remembers |
 | `js/welcome.js` | First visit: phone note and the setup panel before the rest unlocks (kept in the browser as `it2-ring-studio-start`; delete that to see it again) |
+
+Inside the Setup Builder the page runs in a frame (`host` in `js/main.js`, class `inside`): no setup, no print button, nothing saved in the browser, "Done" gives the design back. It draws no 3D picture then: the builder's shows through and gets camera, paint and light line (`see` in `js/view.js`). On its own nothing of this is active.
 | `model/` | Ring parts, traced light, print settings |
 | `tools/` | Make `model/` again: `make_ring.py`, `make_special.py` (parts of the flat and open rings, from their print files), `make_wled.py` (WLED ring, from its print files), `make_wled_special.py` (its flat and open parts), `meshes.py` (used by all four), `board.py`, `digits.py` (numbers of the board, used by `bake.py`), `bake.py` (Blender; once for each light and layout), `pack.py` (once for each layout); `make_lengths.py` (Small and Large arm, from `scene-3` and the heads of Head Studio; run again after `pack.py` or a change to a head); `seam.py` measures the joints; `marks.py` digits; `nozzle.py` settings for the 0.2 mm nozzle |
 

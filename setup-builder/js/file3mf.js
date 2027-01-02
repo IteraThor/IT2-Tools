@@ -58,7 +58,7 @@ function lay(bed, o) {
   return null;
 }
 // list: [{ mesh, name, color, set }] big ones first -> [{ color, list: [{ ..., x, y, turned }] }]
-async function plan(list) {
+async function plan(list, mesh) {
   const plates = [];
   for (const p of list) {
     const m = await mesh(p.mesh); let done = false;
@@ -74,9 +74,10 @@ async function plan(list) {
 }
 const counted = (list) => { const n = new Map(); for (const p of list) n.set(p.name, (n.get(p.name) || 0) + 1); return [...n].map(([k, c]) => `${c}x ${k}`).join(", "); };
 
-// --- the ring, plain, by Ring Studio
+// --- the ring by Ring Studio, plain or with its design
 async function ringFile(s) {
-  const art = { arms: s.cams, place: s.place, shape: s.shape, wled: s.light === "wled" }, name = layoutOf(art); await loadParts(name); setArms(name); line.through = false; line.front = true;
+  if (s.art) { const { ringProject } = await import("./ringart.js"); return ringProject(s); }
+  const art = { arms: s.cams, place: s.place, shape: s.shape, wled: s.light === "wled" }, name = layoutOf(art); await loadParts(name); setArms(name); line.through = line.lit = false; line.front = true;
   template ??= await get(at("../../ring-studio/model/settings.json"), "json");
   const all = partList().map(flip).sort((a, b) => a - b), color = s.color.ring;
   if (!art.wled) return build3mf(all.map((n) => { const k = flip(n), m = engrave(parts[kindOf(k)], engraved(n), kindOf(k)); return { n, mesh: m, codes: Array(m.tri.length / 3).fill("") }; }), [color], template, false, "IT2 setup", firstLayer(false));
@@ -97,19 +98,22 @@ const meta = (o) => Object.entries(o).map(([k, v]) => `<metadata key="${k}" valu
 export async function makeProject(what, s, progress = () => {}) {
   template ??= await get(at("../../ring-studio/model/settings.json"), "json"); progress(0.04);
   const own = s.light === "ring" || s.light === "wled", mm = own ? squeeze : (z) => z, slots = [], slotOf = (color, kind = "pla") => { let i = slots.findIndex((q) => q.color === color && q.kind === kind); if (i < 0) i = slots.push({ color, kind }) - 1; return i + 1; };
-  const model = [], items = [], objects = [], plates = []; let id = 0, serial = 100;      // items: { xml(x, y), plate }
+  const model = [], items = [], objects = [], plates = []; let id = 0, serial = 100, painted = false;      // items: { xml(x, y), plate }
   const place = (object, instance, plate, x, y, m = "1 0 0 0 1 0 0 0 1") => { items.push({ object, plate, x, y, m }); plates[plate].inst.push(meta({ object_id: object, instance_id: instance, identify_id: (serial += 11) })); };
 
   if (own) {                         // take the ring's plates over: new numbers, everything else stays
     const z = unzipSync(await ringFile(s)), xml = strFromU8(z["3D/3dmodel.model"]), cfg = strFromU8(z["Metadata/model_settings.config"]), body = xml.slice(xml.indexOf("<resources>") + 11, xml.indexOf("</resources>"));
-    const map = [slotOf(s.color.ring), ...(s.light === "wled" ? [slotOf(CLEAR, "clear")] : [])];
+    // its filaments come first and in the same order: what is painted on a part names them by number
+    for (const c of JSON.parse(strFromU8(z["Metadata/project_settings.config"])).filament_colour) slots.push({ color: c.toUpperCase(), kind: "pla" });
+    if (s.light === "wled") slots.at(-1).kind = "clear";
+    painted = slots.length > (s.light === "wled" ? 2 : 1);
     model.push(body); id = Math.max(...[...body.matchAll(/<object id="(\d+)"/g)].map((m) => +m[1]));
     const old = [...cfg.matchAll(/<plate>(.*?)<\/plate>/gs)].map((m) => ({ name: m[1].match(/plater_name" value="([^"]*)"/)[1], inst: [...m[1].matchAll(/object_id" value="(\d+)"\/><metadata key="instance_id" value="(\d+)"/g)].map((q) => [+q[1], +q[2]]) }));
     old.forEach((p) => plates.push({ name: `Ring: ${p.name[0].toLowerCase()}${p.name.slice(1)}`, color: s.color.ring, inst: [], count: p.inst.length }));
     const seen = new Map(), where = new Map();
     for (const m of xml.matchAll(/<item objectid="(\d+)" transform="([^"]+)"/g)) { const o = +m[1], i = seen.get(o) || 0; seen.set(o, i + 1); where.set(`${o}-${i}`, m[2].split(" ")); }
-    old.forEach((p, i) => p.inst.forEach(([o, k]) => { const t = where.get(`${o}-${k}`), [cx, cy] = corner(i, 2); place(o, k, i, +t[9] - cx, +t[10] - cy, t.slice(0, 9).join(" ")); }));
-    objects.push(cfg.slice(cfg.indexOf("<config>") + 8, cfg.indexOf("<plate>")).replace(/key="extruder" value="(\d+)"/g, (_, e) => `key="extruder" value="${map[e - 1]}"`));
+    old.forEach((p, i) => p.inst.forEach(([o, k]) => { const t = where.get(`${o}-${k}`), [cx, cy] = corner(i, columns(old.length)); place(o, k, i, +t[9] - cx, +t[10] - cy, t.slice(0, 9).join(" ")); }));
+    objects.push(cfg.slice(cfg.indexOf("<config>") + 8, cfg.indexOf("<plate>")));
   }
   progress(0.3);
 
@@ -121,11 +125,12 @@ export async function makeProject(what, s, progress = () => {}) {
     for (let t = 0; t < tri.length; t += 3) { out.push(`<triangle v1="${tri[t]}" v2="${tri[t + 1]}" v3="${tri[t + 2]}"${seam?.[t / 3] ? ' paint_seam="8"' : ""}/>`); if (out.length > 8000) go(); }
     out.push("</triangles></mesh></object>"); go(); await new Promise((r) => setTimeout(r)); return me;
   };
-  const laid = await plan(what.filter((p) => p.mesh !== "shroud").map((p) => ({ ...p, color: p.color.toUpperCase() }))), ids = new Map(), made = new Map(); progress(0.5);
+  const logo = s.logo && (await (await import("./headart.js")).headMesh(s)), real = async (name) => (logo && name.startsWith("head-") ? logo : mesh(name));     // all heads carry the same design
+  const laid = await plan(what.filter((p) => p.mesh !== "shroud").map((p) => ({ ...p, color: p.color.toUpperCase() })), real), ids = new Map(), made = new Map(); progress(0.5);
   for (const [i, p] of laid.entries()) {
     const n = plates.push({ name: counted(p.list), color: p.color, inst: [], count: p.list.length }) - 1;
     for (const q of p.list) {
-      const key = q.mesh + p.color; if (!ids.has(key)) { const me = await write(q.name, await mesh(q.mesh)); ids.set(key, me); objects.push(`<object id="${me}">${meta({ name: q.name, extruder: slotOf(p.color), ...(q.strong ? STRONG : CALM) })}</object>`); }
+      const key = q.mesh + p.color; if (!ids.has(key)) { const me = await write(q.name, await real(q.mesh)); ids.set(key, me); objects.push(`<object id="${me}">${meta({ name: q.name, extruder: slotOf(p.color), ...(q.strong ? STRONG : CALM) })}</object>`); }
       const me = ids.get(key), k = made.get(me) || 0; made.set(me, k + 1); place(me, k, n, q.x, q.y, q.turned ? "0 1 0 -1 0 0 0 0 1" : undefined);
     }
     progress(0.5 + (0.3 * (i + 1)) / laid.length);
@@ -145,7 +150,7 @@ export async function makeProject(what, s, progress = () => {}) {
     set.different_settings_to_system[i + 1] = Object.keys(SHROUD_FILAMENT).sort().join(";");
   });
   if (s.light === "wled") { set.wipe_tower_x = plates.map(() => "191"); set.wipe_tower_y = plates.map(() => "193"); }
-  set.enable_prime_tower = s.light === "wled" ? "1" : "0";     // only the fronts of the WLED ring have two filaments on one plate
+  set.enable_prime_tower = s.light === "wled" || painted ? "1" : "0";     // only the fronts of a WLED or painted ring have more than one filament on a plate
 
   const cols = columns(plates.length), head = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-${template.settings.version}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">IT2 setup</metadata><resources>`;
   // items in the order of their number within an object, as the plates count them

@@ -2,7 +2,7 @@
 
 import { PARTS, parts, partList, kindOf, isLeg, flip, engraved, fromBed, lineStart, lineEnd, way, line, lineLow, FLAT_IN, LINE_IN, LINE_OUT, FLAT_V0, FLAT_V1, BAND, CURVE } from "./ring.js";
 import { boxOf, labelsOf, closedLine, litAreas } from "./art.js";
-import { LIT_OUT, OVER_HOOK, carries, fillers, hollows, letters } from "./lit.js";
+import { LIT_OUT, OVER_HOOK, carries, fillers, grownOn, hollows, letters } from "./lit.js";
 import { cutPart } from "./cut.js";
 import { engrave, insideOf } from "./engrave.js";
 import { build3mf, plates } from "./file3mf.js";
@@ -52,7 +52,8 @@ export function estimate(art, fine = false) {
 const WLED_HOURS = { round: [19.85, 19.95], flat: [19.4, 19.8], open: [16.4, 17.95], wide: [14.95, 16.6] };
 function estimateWled(art) {
   let changes = 0, edge = 0;
-  for (const plate of wledPlates().filter((p) => p.front)) {
+  const fronts = wledPlates(growth(art)).filter((p) => p.front), more = fronts.length - wledPlates().filter((p) => p.front).length; // more: plates only for parts that have grown
+  for (const plate of fronts) {
     let bits = 0;
     for (const { n } of plate.list) {
       const { L, w, h } = rough(art, flip(n));
@@ -63,11 +64,14 @@ function estimateWled(art) {
   // backlit words (sliced): more layers with clear filament on the plates they are on, and the hollows take a little
   const words = litAreas(art), high = litAreas({ items: art.items.filter((i) => boxOf(i).h > OVER_HOOK) });
   let lit = 0;
-  for (const plate of wledPlates().filter((p) => p.front)) { const on = (l) => plate.list.some(({ n }) => carries(l, flip(n))); lit += (!line.front && on(words) ? 10 : 0) + (on(high) ? 12 : 0); }
+  for (const plate of fronts) { const on = (l) => plate.list.some(({ n }) => carries(l, flip(n))); lit += (!line.front && on(words) ? 10 : 0) + (on(high) ? 12 : 0); }
   const ends = way.shape && way.shape !== "flat" && art.side !== false ? 24 : 0; // the closed ends are in ring color beside the clear band
-  const light = (!line.front ? 4 : art.side === false ? 22 : 26) + ends; // changes only for the clear filament, on all plates (sliced)
-  return { changes: changes + light + lit, hours: lit * 0.037 + words.length * 0.03 - (words.length && !line.front ? 0.5 : 0) + WLED_HOURS[way.shape ? way.shape.replace("below", "") || "open" : "round"][art.arms === 4 ? 1 : 0] - (/^(open|wide|below)/.test(way.shape) && art.side === false ? 1.2 : 0) + changes * 0.037 + (edge / 2000) * 0.057 };
+  const light = (!line.front ? 4 : art.side === false ? 22 : 26) * (1 + more / 2) + ends; // changes only for the clear filament, on all plates (sliced)
+  return { changes: changes + light + lit, hours: more * (!line.front ? 0.2 : 0.65) + lit * 0.037 + words.length * 0.03 - (words.length && !line.front ? 0.5 : 0) + WLED_HOURS[way.shape ? way.shape.replace("below", "") || "open" : "round"][art.arms === 4 ? 1 : 0] - (/^(open|wide|below)/.test(way.shape) && art.side === false ? 1.2 : 0) + changes * 0.037 + (edge / 2000) * 0.057 };
 }
+
+// how far the ring has grown on part n, for its place on the plate
+export const growth = (art) => { const areas = way.wled ? litAreas(art) : [], m = new Map(partList().map((k) => [flip(k), grownOn(areas, k)])); return (n) => m.get(n) || 0; };
 
 let template;
 const CLEAR = "#E8EEF2";             // how the clear filament shows in the slicer
@@ -115,13 +119,14 @@ async function makeWled(art, progress) {
     if (lit.length) {
       for (const mesh of fillers(lit, k)) solids.push({ name: "Flat face behind the text", mesh });
       for (const mesh of hollows(lit, k)) solids.push({ name: "Hollow behind the text", mesh, hollow: true });
-      for (const mesh of letters(k, (m) => cutPart(m, art, k, [0, 1, 0, 0], false, { top: FLAT_V0 + LIT_OUT + 0.6 - FLAT_IN, lit: true }))) solids.push({ name: "Backlit text", mesh, clear: true });
+      const g = grownOn(lit, k);
+      for (const mesh of letters(k, (m) => cutPart(m, art, k, [0, 1, 0, 0], false, { top: FLAT_V0 + LIT_OUT + g + 0.6 - FLAT_IN, lit: true }), g)) solids.push({ name: "Backlit text", mesh, clear: true });
     }
     out.push({ n, solids });
     progress?.(out.length / (all.length + 1));
   }
   await new Promise((r) => setTimeout(r));
-  const bytes = buildWled(out, parts, [...used.map((i) => art.colors[i]), CLEAR], template, firstLayer(false));
+  const bytes = buildWled(out, parts, [...used.map((i) => art.colors[i]), CLEAR], template, firstLayer(false), growth(art));
   progress?.(1);
   return bytes;
 }

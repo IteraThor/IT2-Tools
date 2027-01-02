@@ -397,3 +397,16 @@ header h1, .arms, .kinds, .acts > *, #low, #over { transition: opacity .3s, visi
 #phone h2 { font-size: 25px; line-height: 1.15; letter-spacing: -.035em; margin: 3px 0 6px; }
 #phone .go { margin-top: 20px; background: #ff5b1f; color: #141414; }
 @media (max-width: 560px) { #layout span { max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+/* inside the Setup Builder: no setup, no print, no way out but "Done" */
+#done { display: none; }
+.inside #done { display: block; background: #ff5b1f; color: #141414; }
+.inside { --room: #f6f3ec; }
+.inside, .inside body { background: transparent; }      /* the picture of the builder is under it */
+.inside :is(header .mid, #hide, #guide, #print, #cover, #lamp) { display: none; }
+.inside .switch { display: flex; justify-self: center; padding: 3px; border-radius: 24px; background: var(--bar); color: var(--on); }
+.inside .switch button { height: 38px; padding: 0 20px; border-radius: 20px; font-weight: 700; }
+.inside .switch [aria-pressed="true"] { background: var(--on); color: var(--bar); cursor: default; }
+.inside header h1 a { pointer-events: none; }
+@media (max-width: 560px) { .inside header h1 { display: none; } .inside .switch { grid-area: 1 / 1; justify-self: start; } .inside .switch button { padding: 0 15px; } }
+.inside :is(header, #low, #over, #note) { /* come and go */ transition: opacity .3s, visibility .3s; }
+.away :is(header, #low, #over, #note, .pop) { opacity: 0; visibility: hidden; }

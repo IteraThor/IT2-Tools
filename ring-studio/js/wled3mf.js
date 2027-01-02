@@ -29,10 +29,11 @@ const FLAT_FRONTS = {                // both long halves of a flat top and the r
   4: { wflat4l: [165, 139.5, 127.5], wflat4r: [327.9, 123.8, 182.2], round: [[276.9, 32.8, 99.9], [356.4, 154.2, 30.5], [146.6, 162.3, 129.1]] },
 };
 const FLAT_BACKS = { bflat3r: [294.6, 195.3, 130.4], bflat3l: [115.3, 72.5, 132.6] };
+const ROOM = 5.8, LOST = 1.9, MOST = 2.9, AHEAD = 1.5;        // the ring has grown behind a backlit word: mm all rows of a plate can move back together, and how much of it fits between two rows anyway, the most one row needs (further out the slope of the grown part sets the distance), and how much nearer to the front edge of the bed such a plate starts
 const LAY = { wwider: -9.7, wwidel: 2.2, bwider: -5.3, bwidel: 5.1 };
 const at = ([turn, x, y]) => ({ turn, x, y });
-// [{ front, list: [{ n or kind, leg, place }] }]
-export function wledPlates() {
+// [{ front, list: [{ n or kind, leg, place }] }]. grow(n): how far part n has grown outwards, mm
+export function wledPlates(grow = () => 0) {
   const all = partList().map(flip).sort((a, b) => a - b), kind = (n) => kindOf(flip(n)), row = (n, i) => ({ n, place: { row: i, turn: LAY[kind(n)] || 0 } });
   const odd = all.filter((n) => /^w(flat|end)/.test(kind(n))), round = all.filter((n) => !odd.includes(n)), find = (k) => odd.find((n) => kind(n) === k);
   let fronts;
@@ -47,6 +48,7 @@ export function wledPlates() {
     // the end pieces of an open ring lie behind the round ones
     if (odd.length) fronts[1].push({ n: find("wendl"), place: { left: 8, low: 106 } }, { n: find("wendr"), place: { left: 128, low: 110 } });
   } else { const half = Math.ceil(round.length / 2); fronts = [round.slice(0, half).map(row), round.slice(half).map(row)]; }
+  if (all.some((n) => grow(n))) fronts = withGrown(fronts, grow);
   // back halves: the ones for the arms first
   const order = (b) => (b.kind === "bleg" ? 0 : b.kind === "bplain" ? 1 : /^bwide/.test(b.kind) ? 2 : b.kind.endsWith("r") ? 3 : 4), backs = [...way.backs].sort((a, b) => order(a) - order(b)), one = [], more = [];
   backs.forEach(({ kind: k }, i) => {
@@ -54,6 +56,21 @@ export function wledPlates() {
     else one.push({ kind: k, place: /^bend/.test(k) ? { left: k === "bendr" ? 30 : 70, low: FRONT_BACK + (i - (k === "bendl")) * PITCH_BACK + 13 } : /^bflat/.test(k) ? { left: 34, low: FRONT_BACK + i * PITCH_BACK + (k === "bflat4r" ? 12 : 18) } : { row: i + (k === backs.at(-1).kind && LAY[k] ? 0.7 : 0), turn: LAY[k] || 0 } });
   });
   return [...fronts.map((list) => ({ front: true, list })), { front: false, list: one }, ...(more.length ? [{ front: false, list: more }] : [])];
+}
+// Parts that have grown need more room. On a round ring they go to the front of their plate, away from the prime tower, and the rows behind
+// them move back; what does not fit there, and all of them on the other rings, get plates of their own.
+function withGrown(fronts, grow) {
+  const need = (n) => Math.min(MOST, Math.max(0, grow(n) - LOST)), rows = (list, from = 0) => { let y = -AHEAD; return list.map((n, i) => { const q = { n, place: { row: from + i + y / PITCH, turn: LAY[kindOf(flip(n))] || 0 } }; y += need(n); return q; }); }, over = [];
+  const kept = fronts.map((list) => {
+    if (way.shape) { over.push(...list.filter((q) => grow(q.n))); return list.filter((q) => !grow(q.n)); }
+    let used = 0;
+    const big = [], rest = list.map((q) => q.n).filter((n) => { if (!grow(n)) return true; if (used + need(n) <= ROOM) { used += need(n); big.push(n); } else over.push({ n }); return false; });
+    return big.length ? rows([...big, ...rest]) : list.map((q, i) => ({ ...q, place: { ...q.place, row: i } })).filter((q) => !grow(q.n));
+  });
+  const isLong = (n) => /^w(flat|end)/.test(kindOf(flip(n))), round = over.filter((q) => !isLong(q.n)).map((q) => q.n), long = over.filter((q) => isLong(q.n));
+  for (let i = 0; i < round.length; i += 5) kept.push(rows(round.slice(i, i + 5)));
+  for (const { n, place } of long) kept.push([{ n, place: kindOf(flip(n)) === "wflat3m" ? { turn: 90, x: 60, y: 128 } : place }]);
+  return kept.filter((l) => l.length);
 }
 const title = (n) => (isEnd(flip(n)) ? `Front end piece beside ${fileName([n + 1, n - 1].find((m) => kindOf(flip(m))))}` : `Front ${fileName(n)}${isLeg(flip(n)) ? " (camera arm)" : ""}`);
 const BACKS = { bleg: "Back (camera arm)", bplain: "Back", bwider: "Back, end right (camera arm)", bwidel: "Back, end left (camera arm)", bendr: "Back end piece, right", bendl: "Back end piece, left" };
@@ -76,11 +93,11 @@ function mover(meshes, place, pitch, over) {
 }
 
 // fronts: [{ n, solids: [{ name, mesh, codes, clear }] }], backs: { kind: mesh }; colors: ring, art ..., clear last
-export function buildWled(fronts, backs, colors, tpl, first = null) {
+export function buildWled(fronts, backs, colors, tpl, first = null, grow = undefined) {
   const files = [], add = (s) => files.push(strToU8(s)), clear = colors.length;
   add(`<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-${tpl.settings.version}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">IT2 WLED ring</metadata><resources>`);
   let id = 0, serial = 100, items = "", objects = "";
-  const list = wledPlates(), inst = list.map(() => "");
+  const list = wledPlates(grow), inst = list.map(() => ""), across = Math.ceil(Math.sqrt(list.length)); // Bambu Studio's own way to lay out plates
   // a mesh as a solid; to: where a point goes
   const solid = (name, mesh, codes, to) => {
     let out = [`<object id="${++id}" type="model" name="${name}"><mesh><vertices>`];
@@ -98,7 +115,7 @@ export function buildWled(fronts, backs, colors, tpl, first = null) {
     add(`<object id="${me}" type="model" name="${name}"><components>${solids.map((s) => `<component objectid="${s.id}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`).join("")}</components></object>`);
     objects += `<object id="${me}"><metadata key="name" value="${name}"/><metadata key="extruder" value="1"/>${Object.entries(extra).map(([k, v]) => `<metadata key="${k}" value="${v}"/>`).join("")}${solids.map((s) => `<part id="${s.id}" subtype="${s.hollow ? "negative_part" : "normal_part"}"><metadata key="name" value="${s.name}"/><metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/><metadata key="extruder" value="${s.clear ? clear : 1}"/>${s.clear ? SOLID : ""}</part>`).join("")}</object>`;
     places.forEach(({ plate, x, y }, i) => {
-      items += `<item objectid="${me}" transform="1 0 0 0 1 0 0 0 1 ${num(x + (plate % 2) * STEP)} ${num(y - Math.floor(plate / 2) * STEP)} 0" printable="1"/>`;
+      items += `<item objectid="${me}" transform="1 0 0 0 1 0 0 0 1 ${num(x + (plate % across) * STEP)} ${num(y - Math.floor(plate / across) * STEP)} 0" printable="1"/>`;
       inst[plate] += `<model_instance><metadata key="object_id" value="${me}"/><metadata key="instance_id" value="${i}"/><metadata key="identify_id" value="${(serial += 11)}"/></model_instance>`;
     });
   };

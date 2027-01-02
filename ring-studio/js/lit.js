@@ -2,12 +2,16 @@
 // stand over the channel, and that reaches under the round edge. So behind a word the face is flat out to the edge, with a soft
 // way back to the round edge on both sides, and the outer wall is hollow there, or the letters would stay dark in their outer
 // half. All numbers are those of the printed test piece (2027-01-01, scripts/wled ring/backlit_flat.py of the CAD folder).
+// Bigger letters than that have no room over the channel: there the ring itself grows outwards behind the word, face, wall and hollow
+// alike (`grow`, mm; not printed yet). It ends at 45 degrees below the clear band, so the band, the channel and the snaps stay as they are.
 
 import { ARMS, FLAT_IN, LEN, LINE_IN, arms, armAt, lineEnd, lineStart, toBed, way } from "./ring.js";
 import { stations, sweepBy } from "./wled.js";
 
-export const LIT_OUT = 364.5;        // mm radius: outer edge of the letters
+export const LIT_OUT = 364.5;        // mm radius: outer edge of the letters, where the ring does not grow
 export const LIT_MOST = 7.2;         // mm: what fits between that and the inner wall of the channel
+export const LIT_BIG = 12;           // mm: highest letters on a ring that grows; more, and the roof of the hollow would stand on the letters
+export const GROW = 14;              // mm beside a word: the way back to the normal outline
 export const PAD = 2, LATE = 8, BLEND = 10; // mm beside a word: full flat, then to where the light line starts again, and the way back to the round edge
 const EDGE = 0.22;                   // how much of the round edge is left behind a word (4.1 mm are 1)
 export const OVER_HOOK = LIT_OUT - LINE_IN; // mm: higher letters also stand over the hook
@@ -19,9 +23,20 @@ const INSIDE = [[363.6, 9.9], [362.35, 8], [362.35, 5.3], [362.35, 1.3], [361.8,
 // At the end of a part the next one hooks into a pocket in the wall: 2.2 mm deep, radius 362.1 to 364.1, from 5.4 mm up. It stays open.
 const POCKET = 2.9, BESIDE_POCKET = [[364.3, 9.9], [364.3, 5.3], ...INSIDE.slice(2)];
 const SEAT = 16.5, SEAT_R = 364.95;  // mm beside the middle of an arm the ring is cut flat for it; the face stays below that
+const RIM = 1;                       // mm the ring grows more than the letters: 1.7 instead of 0.7 mm of face outside them, four walls instead of two
+const UNDER_BAND = 11.3;             // mm above the bed: the outline is back to normal there, the clear band starts at 11.4
 const SKIN = 0.8;                    // mm of wall left at a seam
 
 const away = (areas, u) => Math.min(...areas.flatMap(([a, b]) => [-LEN, 0, LEN].map((o) => Math.max(a + o - u, u - b - o, 0))));
+const soft = (d) => 1 - d * d * d * (10 - 15 * d + 6 * d * d); // 1 to 0 for d = 0 to 1
+// how far the ring has to grow for letters that reach g mm further out
+export const ringGrow = (g) => g + Math.min(g, RIM);
+// how far the ring has grown outwards at u; letters: how far these and the hollow go there
+export const grownAt = (areas, u, letters = false) => Math.max(0, ...areas.map((q) => (q[2] ? (letters ? q[2] : ringGrow(q[2])) * soft(Math.min(1, away([q], u) / GROW)) : 0)));
+// and at most on part k
+export function grownOn(areas, k) { let m = 0; const { a, b } = way.parts[k]; if (areas.some((q) => q[2])) for (let u = a; u <= b; u += 1) m = Math.max(m, grownAt(areas, u)); return m; }
+// is an arm so near that a ring that grows over half mm on both sides of u would touch its foot?
+export const nearArm = (u, half) => ARMS[arms].legs.some((k) => Math.abs(u - armAt(k) - LEN * Math.round((u - armAt(k)) / LEN)) < SEAT + half + PAD + GROW);
 const atArm = (u) => ARMS[arms].legs.some((k) => Math.abs(u - armAt(k) - LEN * Math.round((u - armAt(k)) / LEN)) < SEAT);
 // stretches of part k that lie within more mm of an area, never past its ends: [[from, to]]
 function spans(areas, k, more) {
@@ -42,14 +57,14 @@ const ends = (k, a, b) => [a === way.parts[k].a ? GAP : 0, b === way.parts[k].b 
 // what fills the round edge behind the words on part k
 export function fillers(areas, k) {
   if (!areas.length) return [];
-  const L = way.parts[k], from = lineStart(k), to = lineEnd(k);
-  return spans(areas, k, BLEND).map(([a, b]) => sweepBy(places(k, a, b, 0.6), (u, r) => toBed(k, u, r - FLAT_IN), ...ends(k, a, b), (u) => {
+  const L = way.parts[k], from = lineStart(k), to = lineEnd(k), grows = areas.some((q) => q[2]);
+  return spans(areas, k, areas.some((q) => q[2]) ? GROW : BLEND).map(([a, b]) => sweepBy(places(k, a, b, 0.6), (u, r) => toBed(k, u, r - FLAT_IN), ...ends(k, a, b), (u) => {
     let d = away(areas, u) / BLEND;
     if (from !== L.a) d = Math.max(d, 1 - (u - from) / BLEND);   // the round end of an open ring keeps its edge
     if (to !== L.b) d = Math.max(d, 1 - (to - u) / BLEND);
     d = Math.min(1, d);
-    const s = FULL - (FULL - EDGE) * (1 - d * d * d * (10 - 15 * d + 6 * d * d)), most = atArm(u) ? SEAT_R : WALL;
-    return [...CURVE.map(([r, z]) => [Math.min(most, WALL - 0.003 - (WALL - r) * s), z]), ...(to === L.b && L.b - u < POCKET ? BESIDE_POCKET : INSIDE)];
+    const s = FULL - (FULL - EDGE) * soft(d), g = grownAt(areas, u), most = atArm(u) ? SEAT_R : WALL, edge = WALL - 0.003;
+    return [...CURVE.map(([r, z]) => [Math.min(most + g, edge - (WALL - r) * s + g, edge + UNDER_BAND - z), z]), ...(grows ? [[Math.min(most, edge), 9.92 + Math.min(g, UNDER_BAND - 9.92)]] : []), ...(to === L.b && L.b - u < POCKET ? BESIDE_POCKET : INSIDE)];
   }));
 }
 // the hollow behind the words; its roof climbs at 45 degrees, also away from a seam, where the next part hooks in
@@ -61,8 +76,8 @@ export function hollows(areas, k) {
     const us = places(k, x, y, 0.6);
     for (const u of us) { if (atArm(u)) free.push([]); else { if (!free.length) free.push([]); free.at(-1).push(u); } }
     for (const l of free) if (l.length > 2) out.push(sweepBy(l, (u, r) => toBed(k, u, r - FLAT_IN), 0, 0, (u) => {
-      const roof = Math.min(7.4, TOP + Math.max(0.05, Math.min(lineStart(k) === L.a ? u - L.a : 99, lineEnd(k) === L.b ? L.b - u : 99) - SKIN));
-      return [[361.4, TOP], [364.7, TOP], [364.7, roof], [361.4, roof + 3.3]];
+      const g = grownAt(areas, u, true), roof = Math.min(7.4 - g, TOP + Math.max(0.05, Math.min(lineStart(k) === L.a ? u - L.a : 99, lineEnd(k) === L.b ? L.b - u : 99) - SKIN));
+      return [[361.4, TOP], [364.7 + g, TOP], [364.7 + g, roof], [361.4, roof + 3.3 + g]];
     }));
   }
   return out;
@@ -74,9 +89,9 @@ function sheet(k, r0, r1) {
   for (let i = 0; i < us.length - 1; i++) { const q = 2 * i; tri.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); }
   return { pos, tri };
 }
-// the letters on part k as solids. cut(sheet): its triangles, and which of them are letters
-export function letters(k, cut) {
-  return [[HOOK, LIT_OUT + 0.3, TOP], [HOOK, LINE_IN, HOOK_TOP]].map(([r0, r1, high]) => {
+// the letters on part k as solids. cut(sheet): its triangles, and which of them are letters; grow: as from grownOn
+export function letters(k, cut, grow = 0) {
+  return [[HOOK, LIT_OUT + grow + 0.3, TOP], [HOOK, LINE_IN, HOOK_TOP]].map(([r0, r1, high]) => {
     const { mesh: { pos, tri }, codes } = cut(sheet(k, r0, r1)), P = [], T = [], name = new Map(), side = new Map();
     const nr = (i) => { if (!name.has(i)) { name.set(i, P.length / 6); P.push(pos[3 * i], pos[3 * i + 1], 0, pos[3 * i], pos[3 * i + 1], high); } return 2 * name.get(i); };
     codes.forEach((c, t) => {

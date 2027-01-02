@@ -20,6 +20,8 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 | `js/head.js` | Loads a head; shape of its back |
 | `js/source.js` | Words, pictures and frames as drawings |
 | `js/place.js` | Size and place that fit, layers by depth, thin lines |
+| `js/design.js` | What a design is, without the page: items, their drawings, the finished head. Also used by the Setup Builder |
+| `js/skin.js` | Normals of a head for the picture, also used there |
 | `js/carve.js` | Outlines, new triangles for the back, walls |
 | `js/view.js` | 3D scene, setup, blur of the background |
 | `js/file3mf.js` | Print file |
@@ -29,3 +31,5 @@ One of the [IT2 Tools](../README.md). A plain static page, nothing is sent anywh
 | `model/setup.*` | The setup without the heads: parts and light traced for Ring Studio; the picture of the board comes from `../ring-studio/model/` |
 | `tools/make_setup.py` | Makes the setup from `../ring-studio/model/scene-3.*` and the print file of the lid: `python tools/make_setup.py EXPORTS_FOLDER`, run after `make_head.py` (needs numpy, scipy, trimesh) |
 | `tools/make_head.py` | Makes the heads from the print files: `python tools/make_head.py EXPORTS_FOLDER` (needs numpy, shapely) |
+
+Inside the Setup Builder the page runs in a frame (`host` in `js/main.js`, class `inside`): no size, no print button, nothing saved in the browser, "Done" gives the design back. It draws no 3D picture then: the builder's shows through and gets camera, color and the back that was just cut (`see` in `js/view.js`). On its own nothing of this is active.

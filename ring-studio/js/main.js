@@ -1,12 +1,14 @@
 import { createView, TEX_PAD } from "./view.js";
 import { LEN, isEnd, lenOf, startOf, setArms, within, way, partList, layoutOf, legNames, kindOf, onJoint, hourAt, clockAt, later, hasHour, angleAt, turnAt, fromAngle, wayAt, ARMS, BAND, FLAT_V0, FLAT_V1, line, artTop, wordTop, wordMid, sceneOf } from "./ring.js";
-import { fitWord, fitSeams, forgetFits } from "./fit.js";
-import { seatsFor, makeRoom, isHidden, placesFor, repeatFor } from "./seats.js";
-import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isClear, partsOf, lineOf, forgetFonts, closedLine, litAreas } from "./art.js";
-import { LIT_MOST, onArm } from "./lit.js";
+import { forgetFits } from "./fit.js";
+import { repeatFor } from "./seats.js";
+import { FONTS, closest, fontCss, boxOf, copiesOf, drawPattern, drawItems, isClear, partsOf, lineOf, forgetFonts, closedLine, litAreas, litSize, anyHeld } from "./art.js";
+import { LIT_BIG, LIT_MOST, onArm, ringGrow } from "./lit.js";
+import * as D from "./design.js";
+import { behind, clockOf, contrast, design, dressed, lum, planned, setLine, spotsOf, withKind, withRing, wrapU } from "./design.js";
 import { PATTERNS, PALETTES, CALM } from "./patterns.js";
 import { OWN, isOwn, nameOf, addFont, dropFont, restoreFonts } from "./ownfonts.js";
-import { estimate, usedInks, makeFile } from "./print.js";
+import { estimate, growth, usedInks, makeFile } from "./print.js";
 import { firstLayer } from "./saved.js";
 import { createGuide } from "./guide.js";
 import { createWelcome } from "./welcome.js";
@@ -25,6 +27,11 @@ const icon = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
 const iconButton = (label, d, onclick, cls = "round") => el("button", { className: cls, title: label, "aria-label": label, innerHTML: icon(d), onclick });
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const root = document.documentElement;
+// Inside the Setup Builder the page is a layer over it: the ring itself (kind, cams, shape, arms) comes from the setup, the design goes
+// back to it, and the setup prints it. host = { art, see, change(art), done(), ready(api), failed() }, put on the frame there.
+// The page is see-through then: see = the picture of the builder (view.js).
+const host = (() => { try { return (parent !== window && frameElement?.studio) || null; } catch { return null; } })();
+if (host) root.classList.add("inside");
 
 // ---------------------------------------------------------------- what is on the ring
 // own = the person chose the colors; font = one font for all words; gone = hours without a word
@@ -39,77 +46,13 @@ let saved = JSON.stringify(art), nextId = 1;
 
 const selected = () => art.items.find((i) => i.id === ui.sel) || null;
 const newId = () => nextId++;
-const design = (id) => PATTERNS.find((p) => p.id === id);
-// Words that belong to an hour (hour = from the design, at = added with +) stand on it; clock = where that hour of the
-// design is with these arms (see seats.js). Where there is a joint, fit.js puts it between two letters.
-const clockOf = (it, a) => it.clock ?? seatsFor(layoutOf(a), [it.hour])(it.hour).clock;
-const spotOf = (it, a) => hourAt(it.hour === undefined ? it.at : clockOf(it, a));
-// puts them there; true when something moved
-const setLine = (a) => { line.front = a.front !== false; line.lit = !!(a.wled && a.lit); line.through = !!(a.wled && a.line && line.front && !a.lit); };
-const seat = (a = art) => { setLine(art); return seatIn(a); };
-const seatIn = (a) => within(layoutOf(a), () => seatNow(a));
-function seatNow(a) {
-  let moved = false;
-  for (const it of a.items) {
-    if (it.type !== "text" || (it.hour ?? it.at) === undefined) continue;
-    const u = spotOf(it, a), { off, open } = way.wled ? fitSeams(it, u) : onJoint(u) ? fitWord(it) : { off: 0, open: 0 };
-    if (Math.abs(u - it.u) + Math.abs(off - (it.off || 0)) + Math.abs(open - (it.open || 0)) > 0.01) Object.assign(it, { u, off, open }), (moved = true);
-  }
-  return moved;
-}
-// The art with another design on it. A design brings words for some hours of the clock; words the person
-// wrote stay at their hour in the look of the new design, and words that were moved stay as they are.
-const dressed = (a, id, pattern) => within(layoutOf(a), () => dressedNow(a, id, pattern));
-function dressedNow(a, id, pattern = { id, size: 1, seed: 4 }) {
-  const d = design(id);
-  if (a.plan) return { ...a, colors: a.own || !d ? a.colors : [...((a.wled && d.wled?.colors) || d.colors)], pattern: d ? pattern : null, items: planned(a, d) };
-  const loose = a.items.filter((i) => i.hour === undefined).map((i) => ({ ...i })), mine = a.items.filter((i) => i.mine && i.hour !== undefined), gone = a.gone || [];
-  const far = (u) => loose.every((k) => copiesOf(k).every((q) => Math.abs(wrapU(q.u - u)) > 45));
-  seat({ ...a, items: loose });
-  const look = d?.words || [], main = look[0], spec = [...look], has = new Set(look.map((w) => w[2]));
-  for (const m of mine) if (!has.has(m.hour)) spec.push(main ? [m.text, main[1], m.hour, main[3], main[4]] : [m.text, m.font, m.hour, m.size, m.color]);
-  const seatOf = seatsFor(layoutOf(a), spec.map((w) => w[2])), words = [], taken = new Set(), first = (w) => (mine.some((m) => m.hour === w[2]) ? 0 : 1);
-  for (const [text, font, hour, size, color] of spec.sort((x, y) => first(x) - first(y))) {
-    const own = mine.find((m) => m.hour === hour), { clock, repeat } = seatOf(hour);
-    if (gone.includes(hour) || taken.has(clock)) continue;
-    const it = { id: 1000 + hour, type: "text", text: own?.text ?? text, font: a.font || font, u: 0, v: BAND / 2, size, rot: 0, color, repeat, hour, clock, mine: !!own };
-    seat({ ...a, items: [it] });
-    if (!copiesOf(it).every((q) => far(q.u)) || (way.shape && !own && isHidden(it))) continue;
-    taken.add(clock);
-    words.push(it);
-  }
-  return { ...a, colors: a.own || !d ? a.colors : [...((a.wled && d.wled?.colors) || d.colors)], pattern: d ? pattern : null, items: [...words, ...loose] };
-}
-// The words of an arrangement, in the look of the design. Only what the person changed by hand stays as it is.
-function planned(a, d) {
-  const { id, texts } = a.plan, look = d?.words[0], had = (n) => a.items.find((i) => i.slot === n);
-  const word = (n) => {
-    const was = had(n), like = was || a.items.find((i) => i.slot !== undefined), text = texts[n] || "", font = a.font || look?.[1] || was?.font || "Righteous";
-    if (was?.free) return { ...was, text, font };
-    let fresh = 2000 + n;
-    while (a.items.some((i) => i.id === fresh)) fresh += 20;
-    return { id: was?.id ?? fresh, type: "text", slot: n, text, font, u: 0, v: BAND / 2, size: (like?.sized ? like.size : look?.[3]) ?? like?.size ?? 9, rot: was?.sized ? was.rot || 0 : 0, color: Math.min(a.wled ? 2 : 3, (like?.inked ? like.color : look?.[4]) ?? like?.color ?? bestInk(a)), ...(like?.sized && { sized: true }), ...(like?.inked && { inked: true }) }; // a new word looks like the others
-  };
-  const items = spotsOf(a, id).map((spot, n) => (texts[n]?.trim() ? (had(n)?.free ? word(n) : { ...word(n), ...(id === "repeat" ? repeatFor(word(n)) : spot) }) : null)).filter(Boolean);
-  seat({ ...a, items });
-  return items;
-}
-// Places the person picked: { h, forced }. With another ring an arm may be there: then the nearest free hour, unless the
-// person wanted it behind an arm (forced).
-const behind = (h) => isHidden({ type: "text", text: "IT2", font: "Righteous", u: hourAt(h), v: BAND / 2, size: 9 });
-function ownSpots(list) {
-  const taken = new Set();
-  return list.map(({ h, forced }) => {
-    const at = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6].map((d) => (h + d + 12) % 12).find((k) => hasHour(k) && !taken.has(k) && (forced || !behind(k))) ?? h;
-    taken.add(at);
-    return { at, repeat: 1 };
-  });
-}
-// its places with this ring: hour and number of copies for each text
-const spotsOf = (a, id) => within(layoutOf(a), () => (id === "own" ? ownSpots(a.plan?.at || []) : id === "repeat" ? [repeatFor(a.items.find((i) => i.slot === 0 && i.text.trim()) || { type: "text", text: "IT2 2027", font: "Righteous", u: 0, v: BAND / 2, size: 9 })] : placesFor(layoutOf(a), id)));
+// where words stand, what a design brings and what becomes of it on another ring: js/design.js
+const seat = (a = art) => D.seat(a);
+const frontOn = (a = art) => D.frontOn(a), sideOn = (a = art) => D.sideOn(a), fits = (p, a = art) => D.fits(p, a);
 const snapshot = () => JSON.stringify(art);
 
 // one step for undo; call after a change is complete
+let heldNote = false;                // the same for big backlit words that an arm keeps small
 let armNote = false;                 // said once, until no backlit word is on an arm any more
 function commit() {
   const many = art.plan?.id === "repeat" && art.items.find((i) => i.slot === 0 && !i.free && i.text.trim());
@@ -126,6 +69,9 @@ function commit() {
   const on = onArm(litAreas(art));
   if (on && !armNote) say("A camera arm covers this spot, and the letters stay darker at the outer edge there.", 6000);
   armNote = on;
+  const held = anyHeld(art);
+  if (held && !heldNote) say("A camera arm is too close for bigger letters, the ring cannot grow there.", 6000);
+  heldNote = held;
 }
 function travel(from, to) {
   if (!from.length) return;
@@ -140,6 +86,7 @@ function travel(from, to) {
   buttons();
 }
 function store() {
+  if (host) return host.change(structuredClone(art));
   try {
     localStorage.setItem(KEY, JSON.stringify({ art, night: ui.night }));
   } catch { /* full or blocked: the art simply is not there next time */ }
@@ -204,7 +151,7 @@ function repaintAll() {
   repaint([]);
 }
 // layout of the arms: get that room first, then turn ring, paint and words together
-async function syncArms() {
+async function syncArms(now = false) {
   const n = layoutOf(art);
   $("layout").querySelector("svg").outerHTML = miniRing(n);
   $("layout").querySelector("span").textContent = `${form().name}, ${art.arms} cams${art.wled ? ", WLED" : ""}`;
@@ -213,7 +160,7 @@ async function syncArms() {
   try { await view.prepare(n); } catch (e) { console.error(e); return say("The other scene could not be loaded."); } finally { clearTimeout(late); }
   if (n !== layoutOf(art)) return;
   setArms(n);
-  view.show(n);
+  view.show(n, now);
   repaintAll();
 }
 // ---- normal or WLED
@@ -223,29 +170,7 @@ const auroraAt = (f) => { const x = (((f % 1) + 1) % 1) * 4, i = Math.floor(x), 
 async function pickKind(on) {
   if (!!art.wled === on) return;
   closePops("places");
-  const old = art, id = art.pattern?.id ?? null;
-  let next = { ...art }, pattern = art.pattern, inks;
-  if (on) {
-    if (id && !fits(design(id), { ...art, wled: true })) { pattern = { id: "shift", size: 1, seed: 4 }; next.wide = { pattern: art.pattern }; }
-    // with colors of their own the main color of the design stays the main color
-    else if (art.own && design(id)?.wled.swap) next.colors = [0, 3, 2, 1].map((i) => art.colors[i]);
-    inks = [0, 1, 2, 2];               // a word in the third color takes the second
-    Object.assign(next, { wled: true, back: { pattern: art.pattern, colors: art.colors } });
-  } else {
-    const { back, now } = art;
-    delete next.wled; delete next.back; delete next.now; delete next.wide;
-    if (back) {
-      if (id === now.id) pattern = back.pattern;
-      if (JSON.stringify(art.colors) === now.colors) next.colors = back.colors;
-      if (back.shape && !art.shape && art.place === now.place) Object.assign(next, { shape: back.shape, place: back.place }); // from the days when the WLED ring was always round
-    }
-  }
-  next.items = next.items.map((i) => ({ ...i, color: inks?.[i.color] ?? i.color }));
-  setLine(next);
-  const own = next.colors, again = (a) => dressed(a, pattern?.id ?? null, pattern);
-  art = again(makeRoom(next, old, next.plan ? [] : again({ ...next, items: next.items.filter((i) => i.hour !== undefined) }).items));
-  if (!on && !art.own) art.colors = own;
-  if (on) art.now = { id: art.pattern?.id ?? null, colors: JSON.stringify(art.colors) };
+  art = withKind(art, on);
   if (ui.color > (on ? 2 : 3)) ui.color = 1;
   if (!selected()) leave();
   commit();
@@ -258,8 +183,7 @@ async function pickArms(arms, place, shape) {
   if (!art.shape) roundPlace = art.place;
   if (arms === 3 && shape) place = placeFor(shape);
   if (layoutOf({ ...art, arms, place, shape }) === layoutOf(art)) return;
-  const next = { ...art, arms, place, shape }, again = (a) => dressed(a, art.pattern?.id ?? null, art.pattern);
-  art = { ...again(makeRoom(next, art, next.plan ? [] : again({ ...next, items: art.items.filter((i) => i.hour !== undefined) }).items)), colors: art.colors };
+  art = withRing(art, arms, place, shape);
   if (!selected()) leave();
   commit();
   await syncArms();
@@ -328,8 +252,6 @@ function change(it, props) {
 }
 
 // ---------------------------------------------------------------- bars
-const lum = (h) => [1, 3, 5].reduce((s, i, k) => s + (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2 * [0.2126, 0.7152, 0.0722][k], 0);
-const contrast = (a, b) => { const x = lum(a) + 0.05, y = lum(b) + 0.05; return Math.max(x, y) / Math.min(x, y); };
 function theme() {
   // the buttons take the first ink of the art that stands out from the bar
   const bar = ui.night ? "#f3efe6" : "#141414", hot = inksNow().map((i) => art.colors[i]).find((c) => contrast(c, bar) > 2.4) || (ui.night ? "#141414" : "#f3efe6");
@@ -371,16 +293,12 @@ function tapSpool(i) {
 
 const FILAMENTS = [["Black", "#151515"], ["Charcoal", "#3C3E42"], ["Gray", "#7C7F84"], ["Silver", "#C9CCD0"], ["Bone", "#F3ECDD"], ["White", "#F8F8F6"], ["Dark red", "#7A1F2B"], ["Red", "#D8262C"], ["Orange", "#FF5B1F"], ["Apricot", "#F7964F"], ["Yellow", "#F6C21C"], ["Lemon", "#F7E45A"], ["Forest", "#0E4A36"], ["Green", "#12914A"], ["Lime", "#C6F135"], ["Mint", "#8ED9B8"], ["Teal", "#0F8C8C"], ["Cyan", "#22B8E0"], ["Navy", "#13294B"], ["Blue", "#2B6FE8"], ["Sky", "#A3D3F0"], ["Purple", "#6540B8"], ["Pink", "#FF4F9A"], ["Rose", "#F2B8CF"], ["Brown", "#5B3A26"], ["Terracotta", "#B4532A"], ["Gold", "#E4B45A"], ["Sand", "#E1CDA2"], ["Lilac", "#B79CE0"], ["Olive", "#6B7043"]];
 function setColor(i, c) {
-  art.own = true;
-  art.colors[i] = c;
+  if (art.fixed && !i) { art.colors[0] = c; if (!art.own) art.colors = D.onBase(art, art.colors); } else { art.own = true; art.colors[i] = c; }
   repaintAll();
   spools();
   chips();
 }
 // The light of the WLED ring: where it comes out, and its color. The color is only in the picture, the real one is set in WLED.
-// One of the two stays on, without any light it would be the normal ring.
-const frontOn = (a = art) => a.front !== false, sideOn = (a = art) => a.side !== false;
-const fits = (p, a = art) => !a.wled || !!p.wled && (!p.wled.full || !frontOn(a)); // can the ring have this design?
 function setLight(name, on) {
   if (on) delete art[name]; else { art[name] = false; delete art[name === "front" ? "side" : "front"]; }
   setLine(art);
@@ -473,12 +391,15 @@ function markTools() {
 }
 
 // ---------------------------------------------------------------- the open tool
+// backlit words have a size of their own: above LIT_MOST the ring grows outwards behind them (js/lit.js)
+const sized = (mm) => (line.lit ? { lit: clamp(mm, 3, LIT_BIG) } : { size: clamp(mm, 3, 60) });
 // size of these words, height of a capital letter in mm; several keep their proportions
 function sizeSlider(list) {
-  const from = list.map((i) => (line.lit ? Math.min(i.size, LIT_MOST) : i.size)), r = el("input", { type: "range", min: 4, max: line.lit ? LIT_MOST : 15, step: line.lit ? 0.1 : 0.25, value: from[0], "aria-label": "Text size", title: "Text size" });
-  r.oninput = () => { list.forEach((i, n) => change(i, { size: clamp((from[n] * r.value) / from[0], 3, 60) })); view.wake(); };
+  const from = list.map((i) => (line.lit ? litSize(i) : i.size)), note = el("span", { className: "tag grows" }), tell = () => { const g = Math.max(0, ...litAreas(art).map((q) => ringGrow(q[2]))); note.textContent = g > 0.05 ? `Ring +${g.toFixed(1)} mm` : ""; note.title = "So far the ring grows outwards behind the text"; }, r = el("input", { type: "range", min: 4, max: line.lit ? LIT_BIG : 15, step: line.lit ? 0.1 : 0.25, value: from[0], "aria-label": "Text size", title: "Text size" });
+  r.oninput = () => { list.forEach((i, n) => change(i, sized((from[n] * r.value) / from[0]))); tell(); view.wake(); };
+  tell();
   r.onchange = commit;
-  return el("div", { className: "size" }, el("span", { className: "tag", textContent: "Size" }), r);
+  return el("div", { className: "size" }, el("span", { className: "tag", textContent: "Size" }), r, line.lit ? note : null);
 }
 const toggle = (label, get, set, more = "") => { const b = el("button", { className: "pill", "aria-pressed": String(get()), "aria-label": label + more, innerHTML: label + (more && `<span class="long">${more}</span>`), onclick: () => { set(!get()); b.setAttribute("aria-pressed", String(get())); } }); return b; };
 const NEXT = '<path d="M5 12h14M13 6l6 6-6 6"/>', BACK = '<path d="M19 12H5M11 6l-6 6 6 6"/>', BIN = '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7"/>', AGAIN = '<path d="M19 12a7 7 0 1 1-2.2-5.1M19 3.5V8h-4.5"/>';
@@ -883,8 +804,6 @@ async function forgetFont(f) {
   tray();
   openFonts();
 }
-// the ink that stands out best from everything else
-const bestInk = (a = art) => (a.wled ? [1, 2] : [1, 2, 3]).map((i) => [i, contrast(a.colors[0], a.colors[i])]).sort((a, b) => b[1] - a[1])[0][0];
 function drop(it) {
   const p = partsOf(it);
   if (it.hour !== undefined) (art.gone ||= []).push(it.hour);
@@ -900,7 +819,6 @@ function remove(it) {
 // ---------------------------------------------------------------- pointer on the ring
 const stage = $("stage"), touches = new Map();
 let act = null, tapped = null;
-const wrapU = (d) => ((((d + LEN / 2) % LEN) + LEN) % LEN) - LEN / 2;
 function hit(p) {
   if (bare) return null;             // just looking
   const slack = Math.min(5, view.scaleAt(p.u, p.v) * 8);
@@ -920,7 +838,7 @@ stage.addEventListener("pointerdown", (e) => {
   try { stage.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   if (touches.size === 2) { const [a, b] = [...touches.values()]; act = { kind: "pinch", d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), near: view.goal.near }; return; }
   const p = e.button === 0 ? view.pick(e.clientX, e.clientY, e.pointerType === "touch" ? 6 : 1) : null;
-  const arm = e.button === 0 && view.onArm(e.clientX, e.clientY, p), h = p && !arm ? hit(p) : null;
+  const arm = e.button === 0 && !host && view.onArm(e.clientX, e.clientY, p), h = p && !arm ? hit(p) : null;
   tapped = null;
   if (document.activeElement !== document.body && !(h && h.it.id === ui.sel)) document.activeElement.blur();
   if (h) {
@@ -991,7 +909,7 @@ stage.addEventListener("click", () => {
 });
 function hover(e) {
   if (e.pointerType === "touch") return;
-  const p = view.pick(e.clientX, e.clientY, 1), arm = view.onArm(e.clientX, e.clientY, p);
+  const p = view.pick(e.clientX, e.clientY, 1), arm = !host && view.onArm(e.clientX, e.clientY, p);
   view.glowArms(arm);
   stage.classList.toggle("arm", arm);
   stage.classList.toggle("item", !arm && !!p && !!hit(p));
@@ -1078,13 +996,13 @@ grow.addEventListener("pointerdown", (e) => {
   if (!it) return;
   e.preventDefault();
   grow.setPointerCapture(e.pointerId);
-  const q = copyOf(it), mid = onPage(view.project(q.u, q.v)), start = { d: Math.hypot(e.clientX - mid.x, e.clientY - mid.y), a: Math.atan2(e.clientY - mid.y, e.clientX - mid.x), size: line.lit ? Math.min(it.size, LIT_MOST) : it.size, rot: it.rot || 0 };
+  const q = copyOf(it), mid = onPage(view.project(q.u, q.v)), start = { d: Math.hypot(e.clientX - mid.x, e.clientY - mid.y), a: Math.atan2(e.clientY - mid.y, e.clientX - mid.x), size: line.lit ? litSize(it) : it.size, rot: it.rot || 0 };
   const move = (m) => {
     const d = Math.hypot(m.clientX - mid.x, m.clientY - mid.y), a = Math.atan2(m.clientY - mid.y, m.clientX - mid.x);
     let rot = start.rot - (a - start.a);
     rot = Math.atan2(Math.sin(rot), Math.cos(rot));
     for (const k of [0, Math.PI / 2, -Math.PI / 2, Math.PI, -Math.PI]) if (Math.abs(rot - k) < 0.12) rot = k;
-    change(it, { size: clamp((start.size * d) / Math.max(8, start.d), 3, line.lit ? LIT_MOST : 60), rot: line.lit ? start.rot : rot });
+    change(it, { ...sized((start.size * d) / Math.max(8, start.d)), rot: line.lit ? start.rot : rot });
     view.wake();
   };
   const up = () => { grow.removeEventListener("pointermove", move); commit(); };
@@ -1133,7 +1051,7 @@ function sheet() {
   $("print").setAttribute("aria-expanded", "true");
 }
 function wledSheet() {
-  const box = $("sheet"), bare = partList().some(isEnd), count = wledPlates(), sum = (front) => count.reduce((s, p) => s + (p.front === front ? p.list.length : 0), 0), fronts = sum(true), backs = sum(false), words = ["", "one", "two", "three"], used = usedInks(art), { changes, hours } = estimate(art), names = [...used.map((i) => art.colors[i]), "clear"];
+  const box = $("sheet"), bare = partList().some(isEnd), count = wledPlates(growth(art)), sum = (front) => count.reduce((s, p) => s + (p.front === front ? p.list.length : 0), 0), fronts = sum(true), backs = sum(false), words = ["", "one", "two", "three", "four", "five", "six"], used = usedInks(art), { changes, hours } = estimate(art), names = [...used.map((i) => art.colors[i]), "clear"];
   const go = el("button", { className: "go", textContent: "Download for Bambu Studio", onclick: () => save(go) });
   box.replaceChildren(
     el("h2", { textContent: `${fronts + backs} parts, ${count.length} plates` }),
@@ -1178,7 +1096,7 @@ function dice() {
   const pick = (a) => a[Math.floor(Math.random() * a.length)], old = art.pattern?.id;
   const some = PATTERNS.filter((p) => fits(p) && p.id !== old), quiet = some.every((p) => p.quiet) || Math.random() < 0.7, p = pick(some.filter((p) => p.quiet === quiet)), sets = quiet ? CALM : PALETTES;
   art = dressed({ ...art, own: false }, p.id, { id: p.id, size: +(0.85 + Math.random() * 0.4).toFixed(2), seed: (Math.random() * 1e6) | 0 });
-  if (Math.random() < 0.6) { const c = pick(sets); art.colors = art.wled && p.wled.swap ? [c[0], c[3], c[2], c[1]] : [...c]; }
+  if (Math.random() < 0.6) { const c = pick(sets); art.colors = D.onBase(art, art.wled && p.wled.swap ? [c[0], c[3], c[2], c[1]] : c); }
   trial = null;
   repaintAll();
   commit();
@@ -1223,7 +1141,7 @@ addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && document.activeElement.type !== "range", mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (mod && k === "z" && !typing) { e.preventDefault(); e.shiftKey ? travel(future, past) : travel(past, future); }
   else if (mod && k === "y" && !typing) { e.preventDefault(); travel(future, past); }
-  else if (mod && k === "s") { e.preventDefault(); if (bare) hideUi(false); if ($("sheet").hidden) $("print").click(); }
+  else if (mod && k === "s") { e.preventDefault(); if (host) return; if (bare) hideUi(false); if ($("sheet").hidden) $("print").click(); }
   else if (bare && k === "escape" || k === "h" && !mod && !typing && !selected()) hideUi(!bare);
   else if (k === "t" && !mod && !typing && !selected()) { e.preventDefault(); if (ui.tool !== "text") setTool("text"); }
   else if (k === "escape") { ui.sel ? finish() : closePops(); }
@@ -1233,9 +1151,46 @@ addEventListener("keydown", (e) => {
 addEventListener("resize", () => { if (!view) return; more(); room(); if (!$("places").hidden) openPlaces(); });
 window.visualViewport?.addEventListener("resize", () => view && room());
 
+// ---- inside the Setup Builder
+const painted = async () => { for (let i = 0; i < 2 || paintRaf; i++) await new Promise((r) => requestAnimationFrame(r)); };
+// this design on this ring, without any movement; resolves with the place of the camera once everything is painted
+async function enter({ art: a, size, arm }) {
+  view.sleep(false);
+  closePops();
+  Object.assign(ui, { sel: null, copy: 0, tool: "pattern", color: 1 });
+  camera = home = null;
+  art = structuredClone(a);
+  Object.assign(art, { armSize: size, armColor: arm });
+  await restoreFonts();
+  await Promise.all([...new Set(art.items.map((i) => i.font))].map((f) => document.fonts.load(fontCss(f, 20), "Aa1").catch(() => {})));
+  forgetFonts(); forgetFits();
+  seat();
+  saved = snapshot(); past.length = future.length = 0;
+  nextId = Math.max(0, ...art.items.map((i) => (i.id < 1000 ? i.id : 0))) + 1;
+  theme();
+  view.setLength(size, true);
+  Object.assign(view.goal, { at: 0, near: 0, yaw: -0.42, pitch: 0.16, roll: 0, open: 0 });
+  Object.assign(view.cam, view.goal, { room: view.cam.room });
+  await syncArms(true);
+  spools(); tray(); buttons();
+  Object.assign(view.cam.room, view.goal.room);
+  await painted();
+  return view.stood();
+}
+// everything closed; resolves with the design. The camera stays, the builder flies on from here
+async function goBack() {
+  finish();
+  if (document.activeElement) document.activeElement.blur();
+  clearTimeout(tryTimer); trial = null; repaintAll();
+  await painted();
+  return structuredClone(art);
+}
+if (host) $("done").onclick = () => host.done();
+
 async function start() {
   const base = new URL("../model/", import.meta.url);
-  const restored = restore();
+  const restored = host ? true : restore();
+  if (host) { art = structuredClone(host.art); saved = snapshot(); }
   await Promise.all([...FONTS.map((f) => document.fonts.load(fontCss(f, 20), "Aa1"))]);
   await restoreFonts();
   forgetFonts();
@@ -1243,13 +1198,14 @@ async function start() {
   root.classList.toggle("night", ui.night);
   setLine(art);
   setArms(layoutOf(art));
-  view = await createView(stage, base);
+  view = await createView(stage, base, host?.see);
   view.setNight(ui.night, true);
   view.setLength(art.armSize || "medium", true);
   if (!restored) { art = dressed(art, "shift"); saved = snapshot(); }
   view.onFrame(frameItem);
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.studio = { view, get art() { return art; } };
   Object.assign(view.cam.room, { top: 62, bottom: 170 });
+  if (host) return host.ready({ enter, leave: goBack, paint: (k) => view.paint[k].canvas, sleep: () => view.sleep(true) });
   syncArms();
   spools();
   tray();
@@ -1260,4 +1216,4 @@ async function start() {
     if (location.hash === "#guide") openGuide(); else hint(true);
   }));
 }
-start().catch((e) => { console.error(e); $("cover").textContent = "The 3D view could not start. Please try another browser."; });
+start().catch((e) => { console.error(e); host?.failed(); $("cover").textContent = "The 3D view could not start. Please try another browser."; });

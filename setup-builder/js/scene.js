@@ -8,6 +8,8 @@ import { arms, isOwn, layout } from "./setup.js";
 import * as P from "./parts3d.js";
 import * as M from "./materials.js";
 import { HOME } from "./motion.js";
+import { dress, ready } from "./ringart.js";
+import { dressHead } from "./headart.js";
 
 export const C = 640, AXIS = 375.38, JOINT = [-12, 163, 0];       // JOINT: the head turns around its hook, at the back of the leg
 const LID = [0, 0.5459, 0.8378];      // the lid prints leaning on its front, 33.09 degrees
@@ -31,9 +33,10 @@ class Item {
     Object.assign(this, { id, parent, kind: id.split(":")[0], n: +id.split(":")[1] || 0, meshes: [], kids: [] }, more);
     this.g = new THREE.Group(); this.home = { p: new THREE.Vector3(...(more.p || [0, 0, 0])), q: more.q || new THREE.Quaternion() }; this.now = { p: [0, 0, 0], q: new THREE.Quaternion(), f: 1, a: 0, v: 1 }; this.shown = -1; this.dim = 1; this.dirty = true;
     const inner = (this.inner = new THREE.Group()); this.g.add(inner); if (more.pivot) inner.position.set(...more.pivot).negate();
-    for (const [g, m, place] of meshes) { const o = new THREE.Mesh(g, m); if (place) { o.position.set(...place.p); if (place.q) o.quaternion.copy(place.q); } o.castShadow = !this.flat; o.receiveShadow = true; o.solid = m; inner.add(o); this.meshes.push(o); }
+    for (const q of meshes) this.mesh(...q);
     if (parent) { (parent.inner || parent).add(this.g); parent.kids?.push(this); }
   }
+  mesh(g, m, place) { const o = new THREE.Mesh(g, m); if (place) { o.position.set(...place.p); if (place.q) o.quaternion.copy(place.q); } o.castShadow = !this.flat; o.receiveShadow = true; o.solid = m; this.inner.add(o); this.meshes.push(o); return o; }
   apply(f = 1) {                      // where it is now, and how visible; children follow
     const s = this.now, a = s.f * f;
     if (this.dirty) { this.g.position.set(s.p[0], s.p[1], s.p[2]); if (this.local) this.g.position.applyQuaternion(this.home.q); this.g.position.add(this.home.p); this.g.quaternion.copy(this.home.q).multiply(s.q); if (this.orbits) { const r = spin.setFromAxisAngle(Z, -s.a); this.g.position.applyQuaternion(r); this.g.quaternion.premultiply(r); } else if (this.spins) this.inner.rotation[this.spins] = s.a; this.reveal?.(s.v); this.dirty = false; }
@@ -73,11 +76,15 @@ export function createStage(garage, picture) {
     fragmentShader: "varying vec3 vP, vNo; uniform float uFade; void main() { vec2 g = abs(fract(vP.xy / 20.0 + 0.5) - 0.5) * 20.0, w = fwidth(vP.xy); float l = max(1.0 - smoothstep(0.25, 0.25 + w.x * 1.5, g.x), 1.0 - smoothstep(0.25, 0.25 + w.y * 1.5, g.y)); float edge = 1.0 - step(0.5, abs(vNo.z)); gl_FragColor = vec4(vec3(0.42, 0.66, 0.9) * (0.35 + 0.7 * edge + 0.4 * l), uFade * (0.16 + 0.34 * edge + 0.16 * l)); }" });
   let wired = null;
 
-  async function build(s) {
+  // live: heads with the real back even if nothing is cut into it yet, for Head Studio
+  async function build(s, live) {
     const name = layout(s), own = isOwn(s), wled = s.light === "wled", special = own && s.shape;
     const need = ["arm", "board", ...(own ? (wled ? ["wled", ...(special ? ["wled-special", "special"] : [])] : ["ring", ...(special ? ["special"] : [])]) : []), ...(s.shroud ? ["shroud"] : []), ...(s.light === "corona" ? ["corona"] : []), ...(s.mount === "rotating" ? ["mount"] : [])];
     const [light, ...fams] = await Promise.all([P.roomLight(name), ...need.map(P.family)]), F = Object.fromEntries(need.map((k, i) => [k, fams[i]])), A = F.arm, K = small(), items = new Map(), angles = arms(s);
-    setArms(name); line.through = false; line.front = true;
+    if (own && s.art) await ready(s.art);
+    const head = (s.logo && (await dressHead(s, A.mesh["head-" + s.size], A.top[s.size], live))) || [[A.mesh["head-" + s.size], M.printed("arm")]];      // with the design in its back
+    setArms(name); line.through = line.lit = false; line.front = true;
+    const art = own && s.art ? dress(s) : null, fronts = [];      // the design on this ring: pictures and materials for its parts; sets `line`
     const add = (id, parent, meshes, more) => { const i = new Item(id, parent, meshes, more); items.set(id, i); return i; };
     const arm = (k, slot = "arm", axis, lines) => [A.mesh[k], M.printed(slot, axis, lines)];
     const half = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI), down = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2));   // screws point along -X; down: along -Y
@@ -101,7 +108,7 @@ export function createStage(garage, picture) {
       add(`leg:${i}`, a, [arm("leg")]);
       add(`shoe-front:${i}`, a, [arm(s.shroud ? "shoe-slot" : "shoe", "lid")], { p: [14, 14, 0], pivot: [14, 14, 0] }); add(`shoe-back:${i}`, a, [[...arm("shoe", "lid"), { p: [0, 0, 0], q: half }]], { p: [-14, 14, 0], pivot: [-14, 14, 0] });
       if (s.kind === "insert") for (const j of [0, 1]) add(`insert-leg-${j}:${i}`, a, [[K.insert, M.brass]], { p: [10.3, 159.71, j ? -7.95 : 7.95] });
-      const h = add(`head:${i}`, a, [arm("head-" + s.size)], { p: JOINT, pivot: JOINT });
+      const h = add(`head:${i}`, a, head, { p: JOINT, pivot: JOINT });
       if (s.kind === "insert") for (const j of [0, 1]) add(`insert-head-${j}:${i}`, h, [[K.insert, M.brass]], { p: [0.6, HEADSCREW[1], j ? -11 : 11] });
       const frame = { p: tp.toArray(), q: tq, local: true };
       add(`lid:${i}`, h, [arm("lid", "lid", LID, false)], frame);
@@ -125,15 +132,18 @@ export function createStage(garage, picture) {
     if (own) {
       const all = partList(), plastic = M.printed("ring"), pick = (k) => F.ring?.mesh[k] || F.special?.mesh[k] || F.wled?.mesh[k] || F["wled-special"]?.mesh[k];
       const tongue = (g) => { const p = g.attributes.position; let a = 0, b = 0; for (let i = 0; i < p.count; i += 3) { const t = Math.atan2(p.getX(i), p.getY(i)); a = Math.min(a, t); b = Math.max(b, t); } return -a > b ? -1 : 1; };
+      const look = (k) => art?.paint(k) || plastic;
       ring.tongue = tongue(pick(wled ? "bplain" : "plain")); ring.open = !!way.tip;
-      if (!wled) for (const k of all) { const it = add(`part:${k}`, ring, [[pick(kindOf(k)), plastic]], { q: turn(placeOf(k)), out: outOf(k), leg: isLeg(k), label: engraved(flip(k)), start: way.parts[k].a }); label(it, kindOf(k)); }
+      if (!wled) for (const k of all) { const it = add(`part:${k}`, ring, [[pick(kindOf(k)), look(k)]], { q: turn(placeOf(k)), out: outOf(k), leg: isLeg(k), label: engraved(flip(k)), start: way.parts[k].a }); label(it, kindOf(k)); }
       else {
         for (const b of way.backs) add(`part:${b.k}`, ring, [[pick(b.kind), plastic]], { q: turn((b.place * Math.PI) / 180), out: [Math.sin((b.dir * Math.PI) / 180), Math.cos((b.dir * Math.PI) / 180)], leg: isLeg(b.k), label: "", start: b.a });
         for (const k of all) {
           const kind = kindOf(k), list = Object.keys({ ...F.wled.mesh, ...F["wled-special"]?.mesh }).filter((n) => n.startsWith(kind + ".")), at = prints[kind]?.at || [0, 0];
-          const l = lineMesh(k, lineStart(k), lineEnd(k)), g = new THREE.BufferGeometry(), v = new Float32Array(l.pos.length); for (let i = 0; i < v.length; i += 3) { v[i] = -l.pos[i] - at[0]; v[i + 1] = l.pos[i + 1] + at[1]; v[i + 2] = 181.02 - l.pos[i + 2]; }
-          g.setAttribute("position", new THREE.BufferAttribute(v, 3)); g.setIndex(new THREE.BufferAttribute(l.tri, 1)); const flat = g.toNonIndexed(); flat.computeVertexNormals(); P.plain(flat, 0, 0.9);
-          const it = add(`front:${k}`, ring, [...list.map((n) => [pick(n), pick(n).userData.clear ? M.clear : plastic]), [flat, M.clear]], { q: turn(placeOf(k)), out: outOf(k), leg: isLeg(k), start: way.parts[k].a }); it.meshes.at(-1).own = true;
+          const fromBed_ = (l) => { const g = new THREE.BufferGeometry(), v = new Float32Array(l.pos.length); for (let i = 0; i < v.length; i += 3) { v[i] = -l.pos[i] - at[0]; v[i + 1] = l.pos[i + 1] + at[1]; v[i + 2] = 181.02 - l.pos[i + 2]; }
+            g.setAttribute("position", new THREE.BufferAttribute(v, 3)); g.setIndex(new THREE.BufferAttribute(l.tri, 1)); const flat = g.toNonIndexed(); flat.computeVertexNormals(); return P.plain(flat, 0, 0.9); };
+          // the light line, closed behind words, and what makes the face flat behind backlit ones
+          const made = () => (art ? art.lines(k) : [{ mesh: lineMesh(k, lineStart(k), lineEnd(k)), clear: true }]).map(({ mesh, clear }) => [fromBed_(mesh), clear ? M.clear : look(k)]), first = made();
+          const it = add(`front:${k}`, ring, [...list.map((n) => [pick(n), pick(n).userData.clear ? (art?.dark ? plastic : M.clear) : n.endsWith(".front") ? look(k) : plastic]), ...first], { q: turn(placeOf(k)), out: outOf(k), leg: isLeg(k), start: way.parts[k].a }); for (const m of it.meshes.slice(-first.length)) m.own = true; fronts.push({ it, k, made, was: art?.laid(k), band: it.meshes.filter((m) => m.geometry.userData.clear) });
         }
       }
       // strips: they start at the arm the cable goes through, the lowest one
@@ -148,7 +158,15 @@ export function createStage(garage, picture) {
     } else if (s.light === "corona") {
       add("bought", ring, [[(wired.corona ??= P.turned([[318.5, 160.5], [320, 159.3], [328.3, 159.3], [329.8, 160.8], [329.8, 174.6], [328.3, 176], [319.5, 176], [318, 174.5]], 0.15)), coronaMat], [(wired.coronaLight ??= P.turned([[318.2, 172.5], [318.2, 162.5]], 0)), diffuser]]);
     } else add("bought", ring, [[(wired.plasma ??= P.bent(PLASMA)), plasmaMat], [(wired.plasmaLight ??= P.bent([[361.4, 174.8], [361.4, 164.8], [362.7, 164.8], [362.7, 174.8]], 0)), diffuser]]);
-    return { s, name, items, angles, light, ring, free() { for (const i of items.values()) if (i.parent === hang) i.free(); }, pose() { for (const i of items.values()) if (i.parent === hang) i.apply(); }, home() { for (const i of items.values()) { i.now = { p: [0, 0, 0], q: new THREE.Quaternion(), f: /^(iron|key|roll)$/.test(i.kind) ? 0 : 1, a: 0, v: 1 }; i.dirty = true; } return this; } };
+    // while Ring Studio is open: light line, flat faces behind words and the band outside as they are now; only parts that changed
+    const relay = () => { for (const f of fronts) {
+      for (const m of f.band) { const solid = art.dark ? M.printed("ring") : M.clear; if (m.solid !== solid) m.solid = m.material = solid; }
+      const now = art.laid(f.k); if (now === f.was) continue; f.was = now;
+      for (const m of f.it.meshes.filter((m) => m.own)) { m.removeFromParent(); m.geometry.dispose(); } f.it.meshes = f.it.meshes.filter((m) => !m.own); for (const [g, m] of f.made()) f.it.mesh(g, m).own = true;
+    } };
+    // taken apart, as in Ring Studio: 0 = together
+    const apart = (o) => { for (const i of items.values()) { const d = /^(part|front|sheet)$/.test(i.kind) ? [i.out[0] * 55 * o, i.out[1] * 55 * o, wled && i.kind === "part" ? -45 * o : 0] : i.kind === "arm" ? [0, 1].map((j) => (j ? Math.cos : Math.sin)((i.deg * Math.PI) / 180) * 85 * o).concat(0) : null; if (d) { i.now.p = d; i.dirty = true; } } };
+    return { s, name, items, angles, light, ring, art, relay, apart, top: A.top[s.size], head: A.mesh["head-" + s.size], free() { for (const i of items.values()) if (i.parent === hang) i.free(); art?.free(); }, pose() { for (const i of items.values()) if (i.parent === hang) i.apply(); }, home() { for (const i of items.values()) { i.now = { p: [0, 0, 0], q: new THREE.Quaternion(), f: /^(iron|key|roll)$/.test(i.kind) ? 0 : 1, a: 0, v: 1 }; i.dirty = true; } return this; } };
   }
   // number of a ring part, as it is engraved in its back
   const tags = new Map(), tagColor = new THREE.Color("#000");

@@ -60,12 +60,14 @@ export function createGarage(renderer, small) {
   };
   const floor = new THREE.Mesh(new THREE.CircleGeometry(FAR, 96), ground); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
   const eye = new THREE.PerspectiveCamera();
+  const near = new THREE.DirectionalLight("#fff6ea", 0); scene.add(near, near.target);       // comes along with the camera when Head Studio opens, from the same side as the light there
+  const lamp = (camera, target, k) => { near.intensity = 3.2 * k; if (k > 0) { near.target.position.copy(target); near.position.set(-0.75, 1, 0.6).applyQuaternion(camera.quaternion).multiplyScalar(300).add(target); near.target.updateMatrixWorld(); } };
   function reflect(camera, target) {       // the scene seen from below the floor
     eye.position.copy(camera.position); eye.position.y *= -1; eye.up.set(0, 1, 0).applyQuaternion(camera.quaternion); eye.up.y *= -1;
     eye.lookAt(target.x, -target.y, target.z); eye.projectionMatrix.copy(camera.projectionMatrix); eye.projectionMatrixInverse.copy(camera.projectionMatrixInverse); eye.updateMatrixWorld();
     F.uMirror.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(eye.projectionMatrix).multiply(eye.matrixWorldInverse);
     floor.visible = false; renderer.setRenderTarget(mirror); renderer.render(scene, eye); floor.visible = true;
   }
-  return { scene, key, warm, cool, wall, floor: F, reflect, resize: (w, h) => mirror.setSize(Math.max(4, w >> 1), Math.max(4, h >> 1)),
+  return { scene, key, warm, cool, wall, floor: F, reflect, lamp, resize: (w, h) => mirror.setSize(Math.max(4, w >> 1), Math.max(4, h >> 1)),
     dim(k, work = 0) { key.intensity = LIGHT.key * (1 - 0.5 * k / (1 + work)) * (1 + 0.3 * work); cool.intensity = LIGHT.cool * (1 - 0.35 * k) * (1 + 0.5 * work); warm.intensity = LIGHT.warm * (1 - 0.3 * k) * (1 - 0.85 * work); scene.environmentIntensity = LIGHT.room * (1 - 0.25 * k) * (1 + 1.3 * work); } };   // the light ring is on: the room steps back
 }

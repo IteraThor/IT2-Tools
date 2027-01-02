@@ -1,16 +1,20 @@
 // The head in its setup, at 9 o'clock left of the board. World: x right (to the tip), y up, z out of the wall, ring axis at 0.
 import * as THREE from "../../ring-studio/vendor/three.module.js";
 import { gunzipSync } from "../../ring-studio/vendor/fflate.module.js";
+import { soft, backOf } from "./skin.js";
 
-export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false });
+// see: inside the Setup Builder nothing is drawn here. Its picture follows this camera and shows this back: see = { draw(camera),
+// lift(position), back(head, shape), color(color) }. Places, pointer and camera work as always.
+const BLIND = { setPixelRatio() {}, setSize() {}, capabilities: { getMaxAnisotropy: () => 1 } };
+export function createView(canvas, { onDrag, onGrab, onDrop, onFrame, see = null }) {
+  const renderer = see ? { ...BLIND } : new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false });
   renderer.toneMapping = THREE.NeutralToneMapping;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(26, 1, 15, 14000), group = new THREE.Group();
   scene.background = new THREE.Color("#b9b5ad");
-  scene.fog = new THREE.Fog("#b9b5ad", 2900, 6500); // only the far end of the wall
+  scene.fog = new THREE.Fog(scene.background, 2900, 6500); // only the far end of the wall
   group.matrixAutoUpdate = false;
   scene.add(group);
-  { // a room with two soft windows, only for the reflections
+  if (!see) { // a room with two soft windows, only for the reflections
     const room = new THREE.Scene(), wall = (v, x, y, z, w, h) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(v, v, v), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); room.add(m); };
     room.background = new THREE.Color(0.32, 0.31, 0.3);
     wall(9, -5, 5, 4, 4, 3); wall(3.5, 6, 1, 4, 2, 6); wall(2, 0, -6, 3, 8, 2);
@@ -22,7 +26,7 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
   scene.add(key, key.target);
 
   const RING = "#3a3b3e", printed = new THREE.Color("#55565a"); // color of everything that is printed for the arms
-  const plastic = new THREE.MeshStandardMaterial({ color: printed, roughness: 0.5, vertexColors: true }), plain = new THREE.MeshStandardMaterial({ color: printed, roughness: 0.5 });
+  const plastic = new THREE.MeshStandardMaterial({ color: printed, roughness: 0.5, vertexColors: true }), plain = new THREE.MeshStandardMaterial({ color: printed, roughness: 0.5 }), cover = plain.clone(); // cover: lid and shoes
   const body = new THREE.Mesh(new THREE.BufferGeometry(), plastic), back = new THREE.Mesh(new THREE.BufferGeometry(), plastic);
   group.add(body, back);
   // while the size changes: the head is still on its way, its neck goes from the leg (stays) to the head (moves along)
@@ -37,11 +41,14 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
 
   // --- the setup around it (tools/make_setup.py). Wall, board and ring carry light that was traced for Ring Studio.
   const arms = [group]; // the other two arms have the same head
-  const turned = (k) => new THREE.Matrix4().makeRotationZ((-k * 2 * Math.PI) / 3);
+  const turns = [0, 120, 240], turned = (k) => new THREE.Matrix4().makeRotationZ((-turns[k] * Math.PI) / 180), rest = new THREE.Group(), feet = []; // turns: degrees clockwise from the arm at 9 o'clock
+  rest.matrixAutoUpdate = false; scene.add(rest); if (see) turns.push(0);
   let stands = null, placed = "";
-  for (const k of [1, 2]) { const g = new THREE.Group(); g.matrixAutoUpdate = false; g.visible = false; g.add(new THREE.Mesh(body.geometry, plastic), new THREE.Mesh(back.geometry, plastic)); for (const m of g.children) m.frustumCulled = false; scene.add(g); arms.push(g); }
+  for (const k of turns.keys()) { const f = new THREE.Group(); f.matrixAutoUpdate = false; f.matrix.copy(turned(k)); scene.add(f); feet.push(f); }
+  for (const k of [...turns.keys()].slice(1)) { const g = new THREE.Group(); g.matrixAutoUpdate = false; g.visible = false; g.add(new THREE.Mesh(body.geometry, plastic), new THREE.Mesh(back.geometry, plastic)); for (const m of g.children) m.frustumCulled = false; scene.add(g); arms.push(g); }
   async function loadSetup() {
     const at = (f) => new URL("../model/" + f, import.meta.url), ok = (r) => { if (!r.ok) throw new Error(r.url); return r; };
+    if (see) { stands = (await ok(await fetch(at("setup.json"))).json()).stand; placed = ""; return; }
     const [J, zip, face] = await Promise.all([fetch(at("setup.json")).then((r) => ok(r).json()), fetch(at("setup.bin")).then((r) => ok(r).arrayBuffer()), new THREE.TextureLoader().loadAsync(new URL("../../ring-studio/model/board.webp", import.meta.url).href)]);
     const bin = gunzipSync(new Uint8Array(zip)), TYPES = { u2: Uint16Array, u4: Uint32Array, i2: Int16Array, i1: Int8Array }, arr = (d) => new TYPES[d.type](bin.buffer, bin.byteOffset + d.at, d.n);
     const light = (d, around) => {
@@ -52,7 +59,7 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
       return t;
     };
     const lit = (lightMap, more) => new THREE.MeshBasicMaterial({ lightMap, lightMapIntensity: Math.PI, ...more });
-    const put = (g, m, z = 0) => { const q = new THREE.Mesh(g, m); q.position.z = z; scene.add(q); return q; };
+    const put = (g, m, z = 0) => { const q = new THREE.Mesh(g, m); q.position.z = z; rest.add(q); return q; };
     { // wall: the light reaches over 3.2 x 2.4 m, farther out its edge goes on
       const g = new THREE.PlaneGeometry(16000, 12000), uv = g.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) - 0.5) * 5 + 0.5, (uv.getY(i) - 0.5) * 5 + 0.5);
@@ -86,20 +93,28 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
     const flat = (d, color) => { const g = shape(d), p = g.attributes.position, uv = new Float32Array(2 * p.count); for (let i = 0; i < p.count; i++) uv.set([p.getX(i) / 452 + 0.5, p.getY(i) / 452 + 0.5], 2 * i); g.setAttribute("uv", new THREE.BufferAttribute(uv, 2)); put(g, lit(boardLight, { color })); };
     flat(J.mesh.wire, new THREE.Color(0.55, 0.56, 0.58)); flat(J.mesh.number, new THREE.Color(0.85, 0.85, 0.83));
     const std = (color, more) => new THREE.MeshStandardMaterial({ color, roughness: 0.55, ...more });
-    const MATS = { pla: plain, black: std(new THREE.Color(0.014, 0.014, 0.015), { roughness: 0.6 }), steel: std("#b9bbbf", { roughness: 0.3, metalness: 1 }), glass: std(new THREE.Color(0.02, 0.01, 0.05), { roughness: 0.06, metalness: 0.4 }) };
+    const MATS = { black: std(new THREE.Color(0.014, 0.014, 0.015), { roughness: 0.6 }), steel: std("#b9bbbf", { roughness: 0.3, metalness: 1 }), glass: std(new THREE.Color(0.02, 0.01, 0.05), { roughness: 0.06, metalness: 0.4 }) };
     put(shape(J.mesh.plate), std(RING));
     for (const [name, d] of Object.entries(J.mesh)) {
       const [where, what] = name.split("-");
       if (!what) continue;
       const g = shape(d);
       arms.forEach((arm, k) => {
-        const m = new THREE.Mesh(g, name === "foot-black" ? plain : MATS[what]); // the shoes over the wall screws are printed like the arm
-        if (where === "foot") { m.applyMatrix4(turned(k)); scene.add(m); } else { m.matrixAutoUpdate = false; m.userData.top = true; arm.add(m); }
+        const m = new THREE.Mesh(g, name === "foot-black" ? cover : what === "pla" ? (where === "foot" ? plain : cover) : MATS[what]); // the shoes over the wall screws are printed too
+        if (where === "foot") { feet[k].add(m); } else { m.matrixAutoUpdate = false; m.userData.top = true; arm.add(m); }
       });
     }
     stands = J.stand; placed = "";
-    for (const a of arms) a.visible = true;
+    show();
     place(); draw();
+  }
+  let count = 3; const show = () => arms.forEach((a, k) => { if (k) a.visible = !!stands && k < count; feet[k].visible = k < count; });
+  // the setup of the Setup Builder: angles of its arms (degrees clockwise from the top), the one in front first. That arm
+  // lies level at 9 o'clock here, everything else turns with it.
+  function arrange({ angles }) {
+    count = angles.length; angles.forEach((a, k) => { turns[k] = a - angles[0]; feet[k].matrix.copy(turned(k)); feet[k].matrixWorldNeedsUpdate = true; });
+    rest.matrix.makeRotationZ((-(270 - angles[0]) * Math.PI) / 180); rest.matrixWorldNeedsUpdate = true;
+    show(); placed = ""; place(); draw();
   }
   // the head of this size on its leg; lid and camera go with its back
   let size = "", move = null;
@@ -127,26 +142,9 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
   let head = null, target = new THREE.Vector3(), yaw = 0, pitch = 0, dist = 250, goal = null, want = true;
   const draw = () => (want = true), look = new THREE.Vector3(), smooth = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
 
-  // normals that are soft over curves and hard at edges (30 degrees)
-  function soften(pos, tri) {
-    const n = tri.length, p = new Float32Array(3 * n), f = new Float32Array(n), out = new Float32Array(3 * n), of = Array.from({ length: pos.length / 3 }, () => []);
-    for (let i = 0; i < n; i++) { p.set(pos.subarray(3 * tri[i], 3 * tri[i] + 3), 3 * i); of[tri[i]].push(i); }
-    for (let t = 0; t < 3 * n; t += 9) {
-      const a = [p[t + 3] - p[t], p[t + 4] - p[t + 1], p[t + 5] - p[t + 2]], b = [p[t + 6] - p[t], p[t + 7] - p[t + 1], p[t + 8] - p[t + 2]];
-      f.set([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], t / 3);
-    }
-    const len = (q) => Math.hypot(f[q], f[q + 1], f[q + 2]) || 1e-12;
-    for (const list of of) for (const i of list) {
-      const a = i - (i % 3), la = len(a); let x = 0, y = 0, z = 0;
-      for (const j of list) { const b = j - (j % 3), d = (f[a] * f[b] + f[a + 1] * f[b + 1] + f[a + 2] * f[b + 2]) / la / len(b); if (d > 0.866) { x += f[b]; y += f[b + 1]; z += f[b + 2]; } }
-      const l = Math.hypot(x, y, z) || 1;
-      out.set([x / l, y / l, z / l], 3 * i);
-    }
-    return { p, out };
-  }
   const attr = (g, name, a) => g.setAttribute(name, new THREE.BufferAttribute(a, 3));
-  function setHead(h, of) {
-    const from = head && size !== of && !matchMedia("(prefers-reduced-motion: reduce)").matches ? now().multiply(middleOf(head)) : null;
+  function setHead(h, of, jump) {
+    const from = head && !jump && size !== of && !matchMedia("(prefers-reduced-motion: reduce)").matches ? now().multiply(middleOf(head)) : null;
     head = h; size = of; place();
     if (from) {
       let low = Infinity, neck = Infinity;
@@ -156,12 +154,7 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
       move = { from, middle: middleOf(h), t: 0, last: 0 };
       glide(0);
     }
-    if (!h.soft) { // the whole head at once, so that there is no seam around the back; its own points keep these normals
-      const { p, out } = soften(h.pos, h.tri), n = 9 * h.patch;
-      h.soft = { p: p.slice(n), out: out.slice(n) };
-      h.backNormals = new Map();
-      for (let i = 0; i < 3 * h.patch; i++) h.backNormals.set(h.tri[i], out.slice(3 * i, 3 * i + 3));
-    }
+    soft(h); if (see) return draw();
     body.geometry.dispose(); body.geometry = new THREE.BufferGeometry();
     attr(body.geometry, "position", h.soft.p); attr(body.geometry, "normal", h.soft.out); attr(body.geometry, "color", new Float32Array(h.soft.p.length).fill(1));
     for (const g of arms.slice(1)) g.children[0].geometry = body.geometry;
@@ -169,22 +162,9 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
   }
   // the back with what is cut into it: normals from the shape of the back itself; floors a little darker, as light gets in less
   function setBack(c) {
-    const first = head.pos.length / 3, lists = [[c.back, 1, true], ...c.floors.map((f) => [f.tri, Math.max(0.42, 0.95 + 0.55 * f.height), true]), [c.wall, 0.7, false]], n = lists.reduce((t, l) => t + l[0].length, 0);
-    const p = new Float32Array(3 * n), q = new Float32Array(3 * n), col = new Float32Array(3 * n).fill(1), known = new Map();
-    const at = (v) => (v < first ? head.pos.subarray(3 * v, 3 * v + 3) : c.more.subarray(3 * (v - first), 3 * (v - first) + 3));
-    const normal = (v) => {
-      if (!known.has(v)) { const [x, y] = head.toLocal(at(v)), l = 0.8, E = head.area, X = Math.min(E[2], Math.max(E[0], x)), Y = Math.min(E[3] - l / 2, Math.max(E[1], y)), [a, b] = head.slope(X, Y), k = Math.hypot(1, a, b); known.set(v, [0, 1, 2].map((i) => (-a * head.r[i] - b * head.u[i] + head.b[i]) / k)); }
-      return known.get(v);
-    };
-    let i = 0;
-    for (const [list, s, smooth] of lists) for (let t = 0; t < list.length; t += 3) {
-      const v = [list[t], list[t + 1], list[t + 2]], P = v.map(at);
-      let flat = null;
-      if (!smooth) { const a = P[1].map((k, j) => k - P[0][j]), b = P[2].map((k, j) => k - P[0][j]); flat = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; const l = Math.hypot(...flat) || 1; flat = flat.map((k) => k / l); }
-      for (let j = 0; j < 3; j++, i++) { p.set(P[j], 3 * i); q.set(flat || head.backNormals.get(v[j]) || normal(v[j]), 3 * i); col.fill(s, 3 * i, 3 * i + 3); }
-    }
+    const { p, q, col } = backOf(head, c);
     back.geometry.dispose(); back.geometry = new THREE.BufferGeometry();
-    attr(back.geometry, "position", p); attr(back.geometry, "normal", q); attr(back.geometry, "color", col);
+    attr(back.geometry, "position", p); if (see) { see.back(head, { p, q, col }); return draw(); } attr(back.geometry, "normal", q); attr(back.geometry, "color", col);
     for (const g of arms.slice(1)) g.children[1].geometry = back.geometry;
     draw();
   }
@@ -225,11 +205,12 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
     draw();
   });
   for (const t of ["pointerup", "pointercancel"]) canvas.addEventListener(t, (e) => { fingers.delete(e.pointerId); pinch = 0; if (grab) { grab = null; onDrop(); } else if (still && path < 5 && t === "pointerup") onGrab(null); still = false; if (!fingers.size) canvas.classList.remove("busy"); });
-  const zoom = (f) => { dist = Math.min(2900, Math.max(110, dist * f)); draw(); };
+  const zoom = (f) => { dist = Math.min(see ? 800 : 2900, Math.max(110, dist * f)); draw(); };
   canvas.addEventListener("wheel", (e) => { e.preventDefault(); goal = null; zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
 
   function frame() {
     requestAnimationFrame(frame);
+    if (asleep) return;
     const w = canvas.clientWidth, h = canvas.clientHeight, q = Math.min(2, devicePixelRatio || 1);
     if (!w || !h) return;
     if (canvas.width !== Math.round(w * q) || canvas.height !== Math.round(h * q)) { renderer.setPixelRatio(q); renderer.setSize(w, h, false); want = true; }
@@ -247,7 +228,7 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
       want = true;
     }
     if (!want) return;
-    want = false;
+    want = false; drawn++;
     camera.aspect = w / h;
     const far = smooth((dist - 400) / (WHOLE - 400)), up = Math.min(90, h * 0.09) * (1 - 0.85 * far); // the bars cover the lower part
     camera.setViewOffset(w, h, 0, up, w, h);
@@ -255,9 +236,11 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
     look.copy(target).lerp(middle, far); // farther away it is about the whole setup
     camera.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     camera.position.multiplyScalar(camera.position.z < 0 ? Math.min(d, (look.z - 65) / -camera.position.z) : d).add(look); // not into the wall
+    see?.lift(camera.position); // and not under the floor
     camera.lookAt(look);
     scene.fog.near = d + 450; scene.fog.far = d + 4200;
     camera.updateMatrixWorld();
+    if (see) { see.draw(where()); return onFrame(); }
     key.target.position.copy(target); // over the left shoulder of the one who looks: flat enough to show the edges
     key.position.set(-0.75, 1, 0.6).applyQuaternion(camera.quaternion).multiplyScalar(300).add(target);
     key.target.updateMatrixWorld();
@@ -302,8 +285,18 @@ export function createView(canvas, { onDrag, onGrab, onDrop, onFrame }) {
         #include <colorspace_fragment>
       }`,
   });
+  let asleep = false, drawn = 0;       // asleep: nobody sees the picture
+  // the camera as numbers once it stands, for the Setup Builder: its own flies to the same place. x, y, z = what it looks at
+  async function stood() {
+    const n = drawn; for (let i = 0; i < 400 && (goal || move || drawn < n + 3); i++) { draw(); await new Promise((r) => requestAnimationFrame(r)); }
+    return where();
+  }
+  function where() {
+    const d = camera.position.clone().sub(look), l = d.length();
+    return { yaw: Math.atan2(d.x, d.z), pitch: Math.asin(d.y / l), dist: l, x: look.x, y: look.y, z: look.z, shift: camera.view.offsetY };
+  }
   const sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), lens), only = new THREE.Camera();
   sheet.frustumCulled = false;
   frame();
-  return { moving: () => !!move, setHead, setBack, stand, draw, project, loadSetup, setColor: (hex) => { for (const m of [plastic, plain]) m.color.set(hex).lerp(new THREE.Color("white"), 0.035); draw(); } /* black plastic is never quite black */, whole: () => (goal ? goal.dist : dist) > 1200 };
+  return { moving: () => !!move, setHead, setBack, stand, draw, project, loadSetup, arrange, stood, sleep: (on) => { asleep = on; want = true; }, setColor: (hex) => { see?.color(hex); for (const m of [plastic, plain, cover]) m.color.set(hex).lerp(new THREE.Color("white"), 0.035); draw(); } /* black plastic is never quite black */, whole: () => (goal ? goal.dist : dist) > 1200 };
 }

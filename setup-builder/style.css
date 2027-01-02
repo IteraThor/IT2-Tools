@@ -1,5 +1,12 @@
 @font-face { font-family: Adventor; src: url(../ring-studio/fonts/texgyreadventor-regular.otf); font-weight: 400; font-display: block; }
 @font-face { font-family: Adventor; src: url(../ring-studio/fonts/texgyreadventor-bold.otf); font-weight: 700; font-display: block; }
+@font-face { font-family: Anton; src: url(../ring-studio/fonts/Anton-Regular.ttf); }
+@font-face { font-family: Bangers; src: url(../ring-studio/fonts/Bangers-Regular.ttf); }
+@font-face { font-family: "Permanent Marker"; src: url(../ring-studio/fonts/PermanentMarker-Regular.ttf); }
+@font-face { font-family: Righteous; src: url(../ring-studio/fonts/Righteous-Regular.ttf); }
+@font-face { font-family: Pacifico; src: url(../ring-studio/fonts/Pacifico-Regular.ttf); }
+@font-face { font-family: "Press Start 2P"; src: url(../ring-studio/fonts/PressStart2P-Regular.ttf); }
+@font-face { font-family: "Russo One"; src: url(../ring-studio/fonts/RussoOne-Regular.ttf); }
 :root { --on: #f6f3ec; --soft: rgb(246 243 236 / .68); --line: rgb(246 243 236 / .16); --fill: rgb(246 243 236 / .08); --hot: #ff5b1f; --pad: 20px; color-scheme: dark; font: 400 14px/1.4 Adventor, "Century Gothic", sans-serif; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: #08090a; color: var(--on); -webkit-tap-highlight-color: transparent; }
@@ -10,7 +17,12 @@ a { color: inherit; text-underline-offset: 3px; }
 svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #stage { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: 0; }
 #stage.drag { cursor: grabbing; }
-.busy #stage { cursor: pointer; }
+.busy #stage, #stage.mine:not(.drag) { cursor: pointer; }
+.studio { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; opacity: 0; pointer-events: none; z-index: 3; }
+.studio.on { opacity: 1; pointer-events: auto; }
+header, #panel { transition: opacity .35s, translate .5s cubic-bezier(.4, 0, .2, 1), visibility .5s; }
+.personal :is(header, #panel) { opacity: 0; visibility: hidden; }
+.personal #panel { translate: calc(100% + var(--pad)) 0; }
 
 header { position: fixed; inset: 0 0 auto; height: 72px; padding: 0 var(--pad); display: flex; align-items: center; gap: 16px; pointer-events: none; z-index: 2; }
 header > * { pointer-events: auto; }
@@ -39,9 +51,10 @@ section .note { margin-top: 9px; }
 .tabs button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 12px -1px; height: 3px; background: var(--hot); }
 .two, .three, .four { display: grid; gap: 8px; }
 .two { grid-template-columns: 1fr 1fr; } .three { grid-template-columns: repeat(3, 1fr); } .four { grid-template-columns: repeat(4, 1fr); }
-section .two button, section .three button, section .four button, .small button { min-height: 48px; padding: 8px 6px; border-radius: 12px; background: var(--fill); line-height: 1.2; transition: background .15s, color .15s; }
+section .wide { width: 100%; font-weight: 700; }
+section .two button, section .three button, section .four button, section .wide, .small button { min-height: 48px; padding: 8px 6px; border-radius: 12px; background: var(--fill); line-height: 1.2; transition: background .15s, color .15s; }
 section button small { display: block; font-size: 12px; color: var(--soft); margin-top: 2px; }
-section .two button:hover, section .three button:hover, section .four button:hover, .small button:hover { background: rgb(246 243 236 / .16); }
+section .two button:hover, section .three button:hover, section .four button:hover, section .wide:hover, .small button:hover { background: rgb(246 243 236 / .16); }
 section button[aria-pressed="true"]:not(.colors *) { background: var(--on) !important; color: #141414; font-weight: 700; }
 section button[aria-pressed="true"] small { color: rgb(20 20 20 / .7); font-weight: 400; }
 section button.no { opacity: .38; cursor: not-allowed; }
@@ -70,6 +83,7 @@ section button.no { opacity: .38; cursor: not-allowed; }
 .print li, .buy li { display: flex; align-items: baseline; gap: 10px; padding: 8px 10px; margin: 0 -10px; border-radius: 9px; }
 .see { cursor: default; } .see:hover, .see:focus { background: var(--fill); outline: 0; }
 .print i { width: 12px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgb(246 243 236 / .3); flex: none; translate: 0 1px; }
+.print .inks { display: flex; gap: 5px; margin-top: 3px; }
 .print b, .buy b { min-width: 34px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .print span, .buy span { flex: 1; }
 .print em { font-style: normal; font-variant-numeric: tabular-nums; }
@@ -128,6 +142,7 @@ section button.no { opacity: .38; cursor: not-allowed; }
   #panel.assemble .scroll { display: none; }
   #now { padding: 14px 16px 12px; border: 0; } #now h2 { font-size: 18px; margin: 2px 0 6px; }
   .chips { margin-top: 10px; }
+  .personal #panel { translate: 0 100%; }
   #say { left: 50%; bottom: calc(50dvh + 12px); width: max-content; }
 }
 @media (max-height: 620px) and (min-width: 761px) { #panel .scroll { padding: 14px 20px; gap: 16px; } #panel footer { padding: 12px 20px 14px; } }

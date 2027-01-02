@@ -4,10 +4,11 @@ import * as THREE from "../../ring-studio/vendor/three.module.js";
 
 const color = (c) => ({ value: new THREE.Color(c) });
 export const slots = Object.fromEntries(["arm", "lid", "ring", "shroud"].map((k) => [k, { a: color("#888"), b: color("#888") }]));
-export const U = { uLed: { value: 0 }, uWave: { value: new THREE.Vector2(-1e5, 160) }, uGlow: color("#ff5b1f"), uRainbow: { value: 0 }, uColor: { value: 0 }, uTime: { value: 0 }, uScreen: { value: 0 }, uSheen: { value: 0.0025 } };   // uScreen: 1 = a shroud stands between the ring and the outside; uSheen: what every part throws back, whatever its color
+export const U = { uLed: { value: 0 }, uWave: { value: new THREE.Vector2(-1e5, 160) }, uGlow: color("#ff5b1f"), uRainbow: { value: 0 }, uColor: { value: 0 }, uTime: { value: 0 }, uScreen: { value: 0 }, uSheen: { value: 0.0025 }, uLift: { value: 0 } };   // uScreen: 1 = a shroud stands between the ring and the outside; uSheen: what every part throws back, whatever its color; uLift: dark arms a little lighter while somebody looks at a head, or nothing of the design could be seen
 export const LED = "vec3(1.0, 0.95, 0.86)", SCALE = 680;           // color of the white strip; light on a part when it is on
 
-const HEAD = `attribute float ao, led; varying float vAo, vLed; varying vec3 vP, vN, vW;`;
+// centroid: on a sliver of a triangle the numbers would otherwise run far beyond those of its corners, and one pixel would shine like a lamp
+const HEAD = `attribute float ao, led; centroid varying float vAo, vLed; varying vec3 vP, vN, vW;`;
 const BEGIN = `#include <begin_vertex>
   vAo = ao; vLed = led; vP = position; vN = normal; vW = (modelMatrix * vec4(position, 1.0)).xyz;`;
 const AO = `{ float nv = saturate(dot(normal, normalize(vViewPosition)));
@@ -20,19 +21,22 @@ export const GLOW = `uniform vec3 uGlow; uniform float uRainbow, uColor, uTime;
 // Plastic from a printer: layers of 0.2 mm along `axis`, diagonal lines on the faces that lie in one layer. Far away the lines melt into the
 // roughness, so nothing flickers. A new color comes down over the setup like a curtain: uWave.x = its lower edge.
 const made = new Map();
-export function printed(slot, axis = [0, 0, 1], lines = true) {
-  const key = slot + axis + lines; if (made.has(key)) return made.get(key);
+// paint: { head, body, key, uniforms, vertex }, a picture on the part (ringart.js, headart.js). body may change `base` and set `shine`, how much of the
+// color light comes through; vertex = [declarations, code]
+export function printed(slot, axis = [0, 0, 1], lines = true, paint = null) {
+  const key = slot + axis + lines; if (!paint && made.has(key)) return made.get(key);
   const m = new THREE.MeshPhysicalMaterial({ roughness: 0.46, specularIntensity: 0.9 }), S = slots[slot];
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uAxis: { value: new THREE.Vector3(...axis) }, uA: S.a, uB: S.b, uWave: U.uWave, uLed: U.uLed, uScreen: U.uScreen, uSheen: U.uSheen });
-    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\n${HEAD} uniform vec3 uAxis; varying vec3 vAxis, vDiag;`)
-      .replace("#include <begin_vertex>", `${BEGIN} vAxis = normalMatrix * uAxis; vDiag = normalMatrix * normalize(cross(uAxis, vec3(0.31, 0.95, 0.27)));`);
+    Object.assign(s.uniforms, { uAxis: { value: new THREE.Vector3(...axis) }, uA: S.a, uB: S.b, uLift: slot === "arm" ? U.uLift : { value: 0 }, uWave: U.uWave, uLed: U.uLed, uScreen: U.uScreen, uSheen: U.uSheen, ...(paint && { uGlow: U.uGlow, uRainbow: U.uRainbow, uColor: U.uColor, uTime: U.uTime, ...paint.uniforms }) });
+    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\n${HEAD} uniform vec3 uAxis; varying vec3 vAxis, vDiag; ${paint?.vertex?.[0] || ""}`)
+      .replace("#include <begin_vertex>", `${BEGIN} vAxis = normalMatrix * uAxis; vDiag = normalMatrix * normalize(cross(uAxis, vec3(0.31, 0.95, 0.27))); ${paint?.vertex?.[1] || ""}`);
     s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
-      uniform vec3 uAxis, uA, uB; uniform vec2 uWave; uniform float uLed, uScreen, uSheen; varying float vAo, vLed; varying vec3 vP, vN, vW, vAxis, vDiag;
+      uniform vec3 uAxis, uA, uB; uniform vec2 uWave; uniform float uLift, uLed, uScreen, uSheen; centroid varying float vAo, vLed; varying vec3 vP, vN, vW, vAxis, vDiag;
       float rnd(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
       float wob(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(rnd(i), rnd(i + 1.0), f) - 0.5; }
-      float see(float w) { return 1.0 - smoothstep(0.3, 0.75, w); }`)
-      .replace("#include <color_fragment>", "diffuseColor.rgb = 0.84 * mix(uA, uB, smoothstep(uWave.x, uWave.x + uWave.y, vW.y));")
+      float see(float w) { return 1.0 - smoothstep(0.3, 0.75, w); }
+      ${paint ? GLOW + paint.head : ""}`)
+      .replace("#include <color_fragment>", `vec3 base = mix(uA, uB, smoothstep(uWave.x, uWave.x + uWave.y, vW.y)) + uLift; ${paint ? `float shine = 0.0; ${paint.body}` : ""} diffuseColor.rgb = 0.84 * base;`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
       float layer = dot(vP, uAxis) / 0.2, wide = fwidth(layer), flatFace = smoothstep(0.93, 0.985, abs(dot(normalize(vN), uAxis)));
       roughnessFactor += 0.03 * wob(layer / 9.0) * see(wide / 9.0) + 0.07 * (1.0 - see(wide)) * (1.0 - flatFace);`)
@@ -42,9 +46,10 @@ export function printed(slot, axis = [0, 0, 1], lines = true) {
         ${lines ? `vec3 dir = normalize(cross(uAxis, vec3(0.31, 0.95, 0.27))); float line = dot(vP, dir) / 0.42, lw = fwidth(line);
         normal += normalize(vDiag) * (0.15 * sin(6.2831853 * line) * see(lw) + 0.05 * wob(line) * see(lw) + 0.022 * wob(line / 6.0) * see(lw / 6.0)) * flatFace;` : ""}
         normal = normalize(normal); }`)
-      .replace("#include <aomap_fragment>", AO);
+      .replace("#include <aomap_fragment>", AO + "\n{ vec3 q = reflectedLight.directSpecular; float top = max(q.r, max(q.g, q.b)); if (!(top < 1.5)) reflectedLight.directSpecular = vec3(0.0); }");      // a sliver of a triangle can have no clear direction: one pixel would shine like a lamp
+    if (paint) s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += glowAt(vW.xy - vec2(0.0, 640.0)) * uColor * 5.0 * shine;");
   };
-  m.customProgramCacheKey = () => `printed${lines}`; made.set(key, m); return m;
+  m.customProgramCacheKey = () => `printed${lines}${paint?.key || ""}`; if (!paint) made.set(key, m); return m;
 }
 // metal, glass, black plastic: shading in the corners and the light of the ring
 export function shaded(opts, name = "shaded", more = (s) => s) {
@@ -52,7 +57,7 @@ export function shaded(opts, name = "shaded", more = (s) => s) {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, { uLed: U.uLed, uScreen: U.uScreen, uSheen: U.uSheen, uGlow: U.uGlow, uRainbow: U.uRainbow, uColor: U.uColor, uTime: U.uTime });
     s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\n${HEAD}`).replace("#include <begin_vertex>", BEGIN);
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform float uScreen, uSheen; uniform float uLed; varying float vAo, vLed; varying vec3 vP, vN, vW; ${GLOW}`).replace("#include <aomap_fragment>", AO);
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform float uScreen, uSheen; uniform float uLed; centroid varying float vAo, vLed; varying vec3 vP, vN, vW; ${GLOW}`).replace("#include <aomap_fragment>", AO);
     more(s);
   };
   m.customProgramCacheKey = () => name; return m;
@@ -77,3 +82,4 @@ const twins = new Map();
 export function twin(m) { const t = m.clone(); t.onBeforeCompile = m.onBeforeCompile; t.customProgramCacheKey = m.customProgramCacheKey; t.transparent = true; return t; }
 export function spare(m) { const l = twins.get(m) || twins.set(m, []).get(m); return l.pop() || Object.assign(twin(m), { home: m }); }
 export const giveBack = (t) => twins.get(t.home)?.push(t);
+export const drop = (m) => { for (const t of twins.get(m) || []) t.dispose(); twins.delete(m); m.dispose(); };      // a material that only one setup had

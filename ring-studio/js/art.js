@@ -3,7 +3,7 @@
 
 import { LEN, BAND, midOf, lenOf, partAt, way, later, layoutOf, hourAt, clockAt, hasHour, isLow, FLAT_V0, artTop, wordTop, wordMid, line, FLAT_IN } from "./ring.js";
 import { stretches } from "./wled.js";
-import { BLEND, LATE, LIT_MOST, LIT_OUT, PAD as BESIDE } from "./lit.js";
+import { BLEND, GROW, LATE, LIT_BIG, LIT_MOST, LIT_OUT, PAD as BESIDE, nearArm } from "./lit.js";
 import { PATTERNS } from "./patterns.js";
 import { isOwn } from "./ownfonts.js";
 import { makeSpace, REACH } from "./space.js";
@@ -37,7 +37,20 @@ const spread = (it) => (it.open ? ([...it.text].length - 1) * it.open : 0);
 // size of a word; where the light line runs on behind the words they have to fit beside it
 // backlit words stand over the channel of the color strip, all letters with what hangs below the line have to fit in there
 const isLit = () => way.wled && line.lit;
-const scaleOf = (it, t) => (isLit() ? Math.min(it.size / t.cap, LIT_MOST / (t.a + t.d)) : way.wled && line.through ? Math.min(it.size / t.cap, (wordTop() - FLAT_V0 - 1) / (t.a + t.d)) : it.size / t.cap);
+// Height of backlit letters the person wants. it.lit is set with the slider while the words are backlit, so words that were bigger
+// before do not change the shape of the ring by themselves.
+export const litSize = (it) => Math.min(LIT_BIG, it.lit ?? Math.min(it.size, LIT_MOST));
+const litScale = (size, t) => Math.min(size / t.cap, Math.max(LIT_MOST, size) / (t.a + t.d));
+const wideOf = (it, t, k) => Math.max(4, (t.l + t.r) * k + spread(it));
+// beside an arm the ring cannot grow, its foot is in the way: all copies of the word stay small then
+function isHeld(it, t) {
+  const size = litSize(it);
+  if (size <= LIT_MOST) return false;
+  const half = wideOf(it, t, litScale(size, t)) / 2, end = Math.min(LEN / 2, half + BESIDE + GROW + 12.5);
+  return placesOf(it, it.repeat || 1, clockAt(((it.u % LEN) + LEN) % LEN)).some(({ u }) => nearArm(way.tip ? Math.min(LEN - end, Math.max(end, u)) : u, half));
+}
+export const anyHeld = (art) => isLit() && art.items.some((it) => it.text.trim() && isHeld(it, textBox(it.text, it.font)));
+const scaleOf = (it, t) => (isLit() ? litScale(isHeld(it, t) ? LIT_MOST : litSize(it), t) : way.wled && line.through ? Math.min(it.size / t.cap, (wordTop() - FLAT_V0 - 1) / (t.a + t.d)) : it.size / t.cap);
 // a word around 0, 0 with y down, in mm
 // rim: mm to add around the letters
 export function drawWord(c, it, rim = 0) {
@@ -78,13 +91,15 @@ export function joined(it) {
 // width and height in mm; size = height of a capital letter
 export function boxOf(it) {
   const b = textBox(it.text, it.font), k = scaleOf(it, b), h = Math.max(k * b.cap * 0.5, (b.a + b.d) * k);
-  return { w: Math.max(4, (b.l + b.r) * k + spread(it)), h };
+  return { w: wideOf(it, b, k), h };
 }
+// how far the ring grows outwards behind a backlit word
+const growOf = (h) => Math.max(0, h - LIT_MOST);
 // every copy: place, turn; words on the lower half are turned so they stay upright
 export function copiesOf(it) {
   const n = it.repeat || 1, h = clockAt(((it.u % LEN) + LEN) % LEN);
   if (isLit()) {                     // outer edge always at the same place, upright, and not into the round end of an open ring
-    const { w, h: high } = boxOf(it), v = FLAT_V0 + LIT_OUT - FLAT_IN - high / 2, half = Math.min(LEN / 2, w / 2 + BESIDE + BLEND + 12.5);
+    const { w, h: high } = boxOf(it), v = FLAT_V0 + LIT_OUT + growOf(high) - FLAT_IN - high / 2, half = Math.min(LEN / 2, w / 2 + BESIDE + (growOf(high) ? GROW : BLEND) + 12.5);
     return placesOf(it, n, h).map(({ u, low }) => ({ u: way.tip ? Math.min(LEN - half, Math.max(half, u)) : u, v, rot: low ? Math.PI : 0, low }));
   }
   return placesOf(it, n, h).map(({ u, low }) => ({ u, v: it.v + wordMid() - BAND / 2, rot: (it.rot || 0) + (low ? Math.PI : 0), low }));
@@ -125,8 +140,8 @@ export function closedLine(art) {
   const words = gapsOf({ items: art.items.filter((i) => i.text.trim()) }), wide = PATTERNS.find((x) => x.id === art.pattern?.id)?.wled?.wide;
   return stretches((wide && !words.length ? wide.empty() : words).map(([u, w]) => { const pad = Math.max(wide ? wide.pad(art.pattern.size) : BEHIND, isLit() ? BESIDE + LATE : 0); return [u - w - pad, u + w + pad]; }));
 }
-// backlit words: where the face is flat behind them, [[from, to]]
-export const litAreas = (art) => (isLit() ? gapsOf({ items: art.items.filter((i) => i.text.trim()) }).map(([u, w]) => [u - w - BESIDE, u + w + BESIDE]) : []);
+// backlit words: where the face is flat behind them, and how far the ring grows outwards there, [[from, to, mm]]
+export const litAreas = (art) => (isLit() ? gapsOf({ items: art.items.filter((i) => i.text.trim()) }).map(([u, w, it]) => [u - w - BESIDE, u + w + BESIDE, growOf(boxOf(it).h)]) : []);
 // Is the art kept away from the words? The person decides (art.clear); otherwise busy designs do and calm ones do
 // not, they leave room by themselves.
 export const isClear = (art) => (!art.wled || art.front === false) && (art.clear ?? !(PATTERNS.find((x) => x.id === art.pattern?.id)?.quiet ?? true));

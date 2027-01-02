@@ -49,3 +49,6 @@ header h1, .bar, .solid, #dock, #hint, .pop { box-shadow: 0 0 0 1px rgb(255 255 
 
 #picker { bottom: 108px; left: 50%; translate: calc(-50% + 190px) 0; }
 @media (max-width: 700px) { #picker { bottom: 78px; translate: -50% 0; } }
+
+/* inside the Setup Builder: size and print belong to the setup (the rest of .inside is in ring-studio/style.css) */
+.inside #front { display: none; }

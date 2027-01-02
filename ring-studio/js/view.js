@@ -4,7 +4,7 @@
 import * as THREE from "../vendor/three.module.js";
 import { BAND, CURVE, FLAT, R0, LEN, PARTS, arms, way, within, loadParts, parts, midOf, lenOf, partAt, partList, kindOf, placeOf, outOf, wayAt, wayFrom, fromAngle, fromV, sceneOf, line, FLAT_IN, LINE_IN, LINE_OUT } from "./ring.js";
 import { MOST } from "./wled.js";
-import { fillers } from "./lit.js";
+import { fillers, grownAt } from "./lit.js";
 import { gunzipSync } from "../vendor/fflate.module.js";
 
 export const TEX_PAD = 1;           // mm of picture beyond the front, on all sides
@@ -29,9 +29,12 @@ const COMMON = /* glsl */ `
   }
 `;
 
-export async function createView(canvas, base) {
+// Inside the Setup Builder nothing is drawn here: `see` is its picture, which follows this camera and shows this paint. Places, pointer
+// and camera work as always. see = { draw(camera), lift(position), painted(part), body(color), closed(list, line), lit(areas), glow(color, side) }
+const BLIND = { capabilities: { maxTextureSize: 4096, getMaxAnisotropy: () => 1 }, setPixelRatio() {}, setSize() {}, initTexture() {}, async compileAsync() {} };
+export async function createView(canvas, base, see = null) {
   // one room for each layout of the arms, with its own light
-  const load = (n) => Promise.all([
+  const load = (n) => see ? loadParts(n).then(() => []) : Promise.all([
     fetch(new URL(`scene-${sceneOf(n)}.json`, base)).then((r) => r.json()),
     fetch(new URL(`scene-${sceneOf(n)}.bin`, base)).then((r) => r.arrayBuffer()),
     loadParts(n),
@@ -43,9 +46,9 @@ export async function createView(canvas, base) {
     return Object.fromEntries(Object.entries(J.sizes).map(([k, mats]) => [k, Object.fromEntries(Object.entries(mats).map(([m, d]) => [m, { move: arr(d.move), nor: arr(d.nor) }]))]));
   };
   const [first, lengths, boardTex] = await Promise.all([
-    load(arms), loadLengths(), new THREE.TextureLoader().loadAsync(new URL("board.webp", base).href),
+    load(arms), ...(see ? [] : [loadLengths(), new THREE.TextureLoader().loadAsync(new URL("board.webp", base).href)]),
   ]);
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  const renderer = see ? { ...BLIND } : new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1;
   const small = matchMedia("(pointer: coarse)").matches;
@@ -58,7 +61,7 @@ export async function createView(canvas, base) {
     uLight: { value: new THREE.Color(0, 0, 0) }, uAurora: { value: 0 }, uTime: { value: 0 }, uSide: { value: 1 }, uShut: { value: Array.from({ length: MOST }, () => new THREE.Vector2(0, -1)) } };
 
   // --- what the surfaces reflect: the same window and strip light as in the traced scene
-  {
+  if (!see) {
     const env = new THREE.Scene(), glow = (v) => new THREE.MeshBasicMaterial({ color: new THREE.Color(v[0], v[1], v[2]), side: THREE.DoubleSide });
     env.add(new THREE.Mesh(new THREE.SphereGeometry(60, 32, 16), glow([0.62, 0.61, 0.6])));
     const wall = new THREE.Mesh(new THREE.PlaneGeometry(110, 110), glow([0.62, 0.6, 0.57]));
@@ -137,6 +140,7 @@ export async function createView(canvas, base) {
   // the baseplate drawn in by (mm)
   const move = Array.from({ length: 25 }, () => new THREE.Vector3());
   room.visible = false;              // only frame() shows a room
+  if (see) return { name: arms, room, pieces, backs, armShapes: () => [], paints, lights, move, hours: legs.map((k) => Math.round(((k + turn) / PARTS) * 24) || 24) };
   scene.add(room);
   // --- numbers from the file
   const TYPES = { u1: Uint8Array, u2: Uint16Array, u4: Uint32Array, i1: Int8Array, i2: Int16Array };
@@ -569,6 +573,7 @@ export async function createView(canvas, base) {
   };
   const place = (r) => { for (const p of r.pieces) p.m.matrix.setPosition(p.x0 + p.x * (OUT * cam.open + p.away), p.y0 + p.y * (OUT * cam.open + p.away), FRONT_Z); for (const p of r.backs) p.m.matrix.setPosition(p.x0 + p.x * (OUT * cam.open + p.away), p.y0 + p.y * (OUT * cam.open + p.away), FRONT_Z - OUT_BACK * cam.open); };
   const draw = () => {
+    if (see) return see.draw({ ...stood, open: cam.open });
     place(now);
     if (!trip) return renderer.render(scene, camera);
     const { from, to, t } = trip, x = Math.min(1, Math.max(0, (t - 0.3) / 0.4)), mix = 1 - x * x * (3 - 2 * x);
@@ -592,7 +597,7 @@ export async function createView(canvas, base) {
   };
 
   // --- place on the ring <-> place on the screen
-  const across = (v) => (line.lit && v > BAND - CURVE && v < CURVE + 21 ? { ...fromV(CURVE + 1), r: FLAT_IN + v - CURVE } : fromV(Math.min(BAND, Math.max(0, v)))); // behind backlit words the face is flat further out
+  const across = (v) => (line.lit && v > BAND - CURVE && v < CURVE + 26 ? { ...fromV(CURVE + 1), r: FLAT_IN + v - CURVE } : fromV(Math.min(BAND, Math.max(0, v)))); // behind backlit words the face is flat further out
   const point = (u, v, lift = 0) => {
     const w = wayAt(u), p = across(v), d = p.r - R0 + p.nr * lift, o = cam.open * OUT, [x, y] = o ? outOf(partAt(u)) : [0, 0];
     return new THREE.Vector3(w.x + d * w.nx + o * x, w.y + d * w.ny + o * y, FRONT_Z - p.z - p.nz * lift);
@@ -622,6 +627,7 @@ export async function createView(canvas, base) {
     const t0 = (FRONT_Z + 1 - oz) / d.z, t1 = (FRONT_Z - 12 - oz) / d.z;
     for (let i = 0; i <= 90; i++) {
       const t = t0 + ((t1 - t0) * i) / 90, X = ox + d.x * t, Y = oy + d.y * t, Z = FRONT_Z - (oz + d.z * t), w = wayFrom(X, Y, true), r = R0 + w.d;
+      if (line.lit && Z > -0.05 && Z < 0.3 && r > 362 && now.areas?.length && r < 365.2 + grownAt(now.areas, w.u)) { best = { u: w.u, v: CURVE + r - 345.45 }; break; } // the flat face behind backlit words
       const inside = r > 341.35 - slack && r < 366.1 + slack && Z > -0.05 && (Z > 9.9 || (r >= 345.45 && r <= 362) || Math.hypot(r < R0 ? 355.35 - r : r - 352.1, 9.9 - Z) < 14.05 + slack);
       if (!inside) continue;
       const straight = way.tip ? R0 + wayFrom(X, Y).d : r; // at a round end the strip runs on straight
@@ -653,6 +659,7 @@ export async function createView(canvas, base) {
   const cam = { at: 0, near: 0, yaw: -0.42, pitch: 0.16, roll: 0, open: 0, room: { top: 0, bottom: 0 } }, goal = structuredClone(cam);
   const full = new THREE.Vector3(), close = new THREE.Vector3();
   let farthest = 3000;
+  let stood = null;                  // the camera as numbers, for the Setup Builder: its own flies to the same place
   const placeCamera = () => {
     const w = canvas.clientWidth, h = canvas.clientHeight, aspect = w / h;
     const hv = Math.tan((camera.fov * Math.PI) / 360), usable = Math.max(0.3, 1 - (cam.room.top + cam.room.bottom) / h);
@@ -665,11 +672,14 @@ export async function createView(canvas, base) {
     close.set(Math.sin(y) * Math.cos(p), Math.sin(p), Math.cos(y) * Math.cos(p));
     camera.position.copy(full).addScaledVector(close, dist);
     camera.position.z = Math.max(camera.position.z, 60);
+    see?.lift(camera.position);      // not under the floor
     camera.up.set(Math.sin(cam.roll), Math.cos(cam.roll), 0);
     camera.lookAt(full);
     // keep the ring in the middle of the free space between the bars
     const shift = ((cam.room.bottom - cam.room.top) / 2) * (1 - e * 0.5);
     camera.setViewOffset(w, h, 0, shift, w, h);
+    stood = { yaw: y, pitch: p, roll: cam.roll, dist, x: full.x, y: full.y, z: full.z, shift };
+    if (see) { const o = camera.position.clone().sub(full), l = o.length(); Object.assign(stood, { yaw: Math.atan2(o.x, o.z), pitch: Math.asin(o.y / l), dist: l }); }      // where it really is
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
@@ -677,8 +687,10 @@ export async function createView(canvas, base) {
 
   let lamp = { ...day }, lampGoal = day, dirty = true, last = 0, raf = 0, idle = 0;
   const listeners = [];
+  let asleep = false;                // nobody sees the picture
   const wake = () => {
     dirty = true;
+    if (asleep) return;
     if (!raf) raf = requestAnimationFrame(frame);
   };
   const frame = (t) => {
@@ -695,7 +707,7 @@ export async function createView(canvas, base) {
     for (const [key, eps] of [["at", 1e-4], ["near", 1e-4], ["yaw", 1e-4], ["pitch", 1e-4], ["roll", 1e-4]]) step(cam, goal, key, eps);
     step(cam, goal, "open", 1e-3, k * 0.6);
     U.uOpen.value = cam.open;
-    const drift = way.wled && U.uAurora.value && !calm.matches;
+    const drift = way.wled && U.uAurora.value && !calm.matches && !see;
     if (drift) U.uTime.value += since * 2.4; // by the clock, so a slow computer shows the same speed
     if (trip) {
       moving = true;
@@ -745,8 +757,11 @@ export async function createView(canvas, base) {
   return {
     get paint() { return paint; },
     goal, cam, wake, pick, onArm, project,
+    sleep: (on) => { asleep = on; if (on) { cancelAnimationFrame(raf); raf = 0; clearTimeout(idle); idle = 0; } else wake(); },
+    // the camera stands still: resolves with where it is
+    stood: () => new Promise((ok) => { let n = 0; const look = () => { const g = goal, far = ["at", "near", "yaw", "pitch", "roll", "open"].some((k) => Math.abs(g[k] - cam[k]) > 2e-3) || Math.abs(g.room.top - cam.room.top) + Math.abs(g.room.bottom - cam.room.bottom) > 1; if ((trip || far) && ++n < 240) return requestAnimationFrame(look); Object.assign(cam, { at: g.at, near: g.near, yaw: g.yaw, pitch: g.pitch, roll: g.roll, open: g.open }); Object.assign(cam.room, g.room); placeCamera(); wake(); ok(stood); }; look(); }),
     onFrame: (f) => listeners.push(f),
-    setBody: (hex) => (bodyColor.value.set(hex), wake()),
+    setBody: (hex) => (bodyColor.value.set(hex), see?.body(hex), wake()),
     setArms: (hex) => (armColor.value.set(hex), wake()),
     // "low", "medium" or "long"; now: without the movement
     setLength: (size, now = false) => {
@@ -758,13 +773,14 @@ export async function createView(canvas, base) {
       wake();
     },
     // light of the WLED ring: a color (null = aurora), and whether it shines outwards too
-    setGlow: (hex, side) => { U.uAurora.value = hex ? 0 : 1; if (hex) U.uLight.value.set(hex); U.uSide.value = side ? 1 : 0; wake(); },
-    setClosed: (list) => { U.uShut.value.forEach((v, i) => (list[i] ? v.set((list[i][0] + list[i][1]) / 2, (list[i][1] - list[i][0]) / 2 + (list[i][1] - list[i][0] >= LEN ? 5 : 0)) : v.set(0, -1))); wake(); },
+    setGlow: (hex, side) => { see?.glow(hex, side); U.uAurora.value = hex ? 0 : 1; if (hex) U.uLight.value.set(hex); U.uSide.value = side ? 1 : 0; wake(); },
+    setClosed: (list) => { see?.closed(list, { ...line }); U.uShut.value.forEach((v, i) => (list[i] ? v.set((list[i][0] + list[i][1]) / 2, (list[i][1] - list[i][0]) / 2 + (list[i][1] - list[i][0] >= LEN ? 5 : 0)) : v.set(0, -1))); wake(); },
     // backlit words: the flat face behind them, [[from, to]] along the ring
     setLit: (areas) => {
+      see?.lit(areas);
       const key = JSON.stringify(areas);
       if (now.name !== arms || (now.lit || "[]") === key) return;
-      now.lit = key;
+      now.lit = key; now.areas = areas;
       for (const p of now.pieces) {
         for (const c of [...p.m.children]) { p.m.remove(c); c.geometry.dispose(); }
         for (const f of fillers(areas, p.k)) {
@@ -793,7 +809,8 @@ export async function createView(canvas, base) {
     },
     // only fetch its files, for when somebody is about to choose it
     fetch: (n) => { if (!rooms[n] && !getting[n]) fetched(n).catch(() => {}); },
-    show: (n) => {
+    // now: without the movement
+    show: (n, now_ = false) => {
       const from = now, to = rooms[n];
       if (to === from) return wake();
       arrive();
@@ -805,10 +822,10 @@ export async function createView(canvas, base) {
       const over = new Promise((r) => (done = r));
       trip = { from, to, t: 0, hold: 3, arms: pairs(from.hours, to.hours), out: misfits(from, to), into: misfits(to, from), done, over };
       pose();
-      if (document.hidden) arrive();
+      if (document.hidden || now_) arrive();
       wake();
     },
-    painted: (k) => (paint[k].texture.needsUpdate = true),
+    painted: (k) => { paint[k].texture.needsUpdate = true; see?.painted(k); },
     // how near the camera goes to show so many mm from side to side
     nearFor: (mm) => {
       const hv = Math.tan((camera.fov * Math.PI) / 360), dist = Math.max(250, mm / (2 * hv * (canvas.clientWidth / canvas.clientHeight)));
