@@ -12,7 +12,6 @@ import { dress, ready } from "./ringart.js";
 import { dressHead } from "./headart.js";
 
 export const C = 640, AXIS = 375.38, JOINT = [-12, 163, 0];       // JOINT: the head turns around its hook, at the back of the leg
-const LID = [0, 0.5459, 0.8378];      // the lid prints leaning on its front, 33.09 degrees
 export const HEADSCREW = [6.3, 171.52, 11], RINGSCREW = [17.55, 159.71, 7.95], CORONASCREW = [14.1, 159.71, 7.95], PLASMASCREW = [12.77, 159.71, 7.95], M2 = [[-14, -8], [14, -36]], FOOT = [[25.03, 3.2, -13.33], [-24.97, 3.2, 13.33]];
 const sizes = { low: [[0.2, 200], [1.8, 212], [4.3, 226]], medium: [[0.2, 200], [0.2, 248], [2.9, 272], [6.5, 285]], long: [[0.2, 200], [0.2, 290], [3.1, 308], [8.5, 320], [15.8, 332]] };   // middle of the cable channel in the neck: X, Y
 
@@ -86,7 +85,7 @@ export function createStage(garage, picture) {
     setArms(name); line.through = line.lit = false; line.front = true;
     const art = own && s.art ? dress(s) : null, fronts = [];      // the design on this ring: pictures and materials for its parts; sets `line`
     const add = (id, parent, meshes, more) => { const i = new Item(id, parent, meshes, more); items.set(id, i); return i; };
-    const arm = (k, slot = "arm", axis, lines) => [A.mesh[k], M.printed(slot, axis, lines)];
+    const arm = (k, slot = "arm") => [A.mesh[k], M.printed(slot)];
     const half = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI), down = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2));   // screws point along -X; down: along -Y
 
     // wall, baseplate, board
@@ -111,7 +110,7 @@ export function createStage(garage, picture) {
       const h = add(`head:${i}`, a, head, { p: JOINT, pivot: JOINT });
       if (s.kind === "insert") for (const j of [0, 1]) add(`insert-head-${j}:${i}`, h, [[K.insert, M.brass]], { p: [0.6, HEADSCREW[1], j ? -11 : 11] });
       const frame = { p: tp.toArray(), q: tq, local: true };
-      add(`lid:${i}`, h, [arm("lid", "lid", LID, false)], frame);
+      add(`lid:${i}`, h, [arm("lid", "lid")], frame);
       const eye = [(wired.eye ??= P.plain(new THREE.SphereGeometry(4.2, 24, 12, 0, 2 * Math.PI, 0, 0.9).rotateX(-Math.PI / 2).translate(0, -22, -28.6))), M.glass];
       add(`cam:${i}`, h, [[A.mesh.black, M.black], [(wired.pcb ??= P.box(32, 32, 1.6, 1).translate(0, -22, -14.9)), pcb], eye, [A.mesh.glass, M.glass]], frame);
       M2.forEach(([x, y], j) => add(`m2-${j}:${i}`, h, [[(wired["m2" + j] ??= A.mesh[`m2-${j}`].clone().translate(-x, -y, 0)), M.steel]], { p: new THREE.Vector3(x, y, 0).applyMatrix4(top).toArray(), q: tq, local: true, spins: "z" }));

@@ -83,7 +83,7 @@ export function dress(s) {
     laid: (k) => JSON.stringify([piecesOf(closed, k), lit.filter((q) => near(q, k))]),
     recolor(s) { inks.value.forEach((c, i) => c.set(s.art.colors[i + 1])); },
     paint(k) {
-      if (!mats.has(k)) { const a = placeOf(k); mats.set(k, M.printed("ring", [0, 0, 1], true, { head, body: BODY, key: `paint${way.shape === "flat" || way.base ? way.name : way.shape ? "open" + LEN : ""}`, uniforms: { uArt: pic(k), uLive: live, uShow: shown, uInk: inks, uAt: { value: new THREE.Vector4(Math.cos(a), Math.sin(a), ((midOf(k) % LEN) + LEN) % LEN, lenOf(k) / 2) }, uOut: out } })); }
+      if (!mats.has(k)) { const a = placeOf(k); mats.set(k, M.printed("ring", { head, body: BODY, key: `paint${way.shape === "flat" || way.base ? way.name : way.shape ? "open" + LEN : ""}`, uniforms: { uArt: pic(k), uLive: live, uShow: shown, uInk: inks, uAt: { value: new THREE.Vector4(Math.cos(a), Math.sin(a), ((midOf(k) % LEN) + LEN) % LEN, lenOf(k) / 2) }, uOut: out } })); }
       return mats.get(k);
     },
     lines: (k) => [...piecesOf(closed, k).map((b) => ({ mesh: lineMesh(k, b.a, b.b, b.closed), clear: !b.closed })), ...fillers(lit, k).map((mesh) => ({ mesh }))],

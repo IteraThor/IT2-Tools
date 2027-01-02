@@ -18,38 +18,25 @@ const AO = `{ float nv = saturate(dot(normal, normalize(vViewPosition)));
 export const GLOW = `uniform vec3 uGlow; uniform float uRainbow, uColor, uTime;
   vec3 glowAt(vec2 p) { if (uRainbow < 0.5) return uGlow; float a = fract(atan(p.x, p.y) / 6.2831853 + uTime * 0.02) * 4.0, k = smoothstep(0.0, 1.0, fract(a)); vec3 c[5]; c[0] = vec3(0.021, 0.855, 0.296); c[1] = vec3(0.01, 0.503, 0.855); c[2] = vec3(0.381, 0.05, 0.896); c[3] = vec3(0.855, 0.061, 0.456); c[4] = c[0]; int i = int(a); return mix(c[i], c[i + 1], k); }`;
 
-// Plastic from a printer: layers of 0.2 mm along `axis`, diagonal lines on the faces that lie in one layer. Far away the lines melt into the
-// roughness, so nothing flickers. A new color comes down over the setup like a curtain: uWave.x = its lower edge.
+// The plastic of all printed parts: smooth, without layer lines (they looked like a fault up close). A new color comes down over the setup like a curtain: uWave.x = its lower edge.
 const made = new Map();
 // paint: { head, body, key, uniforms, vertex }, a picture on the part (ringart.js, headart.js). body may change `base` and set `shine`, how much of the
 // color light comes through; vertex = [declarations, code]
-export function printed(slot, axis = [0, 0, 1], lines = true, paint = null) {
-  const key = slot + axis + lines; if (!paint && made.has(key)) return made.get(key);
-  const m = new THREE.MeshPhysicalMaterial({ roughness: 0.46, specularIntensity: 0.9 }), S = slots[slot];
+export function printed(slot, paint = null) {
+  if (!paint && made.has(slot)) return made.get(slot);
+  const m = new THREE.MeshPhysicalMaterial({ roughness: 0.52, specularIntensity: 0.9 }), S = slots[slot];
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uAxis: { value: new THREE.Vector3(...axis) }, uA: S.a, uB: S.b, uLift: slot === "arm" ? U.uLift : { value: 0 }, uWave: U.uWave, uLed: U.uLed, uScreen: U.uScreen, uSheen: U.uSheen, ...(paint && { uGlow: U.uGlow, uRainbow: U.uRainbow, uColor: U.uColor, uTime: U.uTime, ...paint.uniforms }) });
-    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\n${HEAD} uniform vec3 uAxis; varying vec3 vAxis, vDiag; ${paint?.vertex?.[0] || ""}`)
-      .replace("#include <begin_vertex>", `${BEGIN} vAxis = normalMatrix * uAxis; vDiag = normalMatrix * normalize(cross(uAxis, vec3(0.31, 0.95, 0.27))); ${paint?.vertex?.[1] || ""}`);
+    Object.assign(s.uniforms, { uA: S.a, uB: S.b, uLift: slot === "arm" ? U.uLift : { value: 0 }, uWave: U.uWave, uLed: U.uLed, uScreen: U.uScreen, uSheen: U.uSheen, ...(paint && { uGlow: U.uGlow, uRainbow: U.uRainbow, uColor: U.uColor, uTime: U.uTime, ...paint.uniforms }) });
+    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\n${HEAD} ${paint?.vertex?.[0] || ""}`)
+      .replace("#include <begin_vertex>", `${BEGIN} ${paint?.vertex?.[1] || ""}`);
     s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
-      uniform vec3 uAxis, uA, uB; uniform vec2 uWave; uniform float uLift, uLed, uScreen, uSheen; centroid varying float vAo, vLed; varying vec3 vP, vN, vW, vAxis, vDiag;
-      float rnd(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
-      float wob(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(rnd(i), rnd(i + 1.0), f) - 0.5; }
-      float see(float w) { return 1.0 - smoothstep(0.3, 0.75, w); }
+      uniform vec3 uA, uB; uniform vec2 uWave; uniform float uLift, uLed, uScreen, uSheen; centroid varying float vAo, vLed; varying vec3 vP, vN, vW;
       ${paint ? GLOW + paint.head : ""}`)
       .replace("#include <color_fragment>", `vec3 base = mix(uA, uB, smoothstep(uWave.x, uWave.x + uWave.y, vW.y)) + uLift; ${paint ? `float shine = 0.0; ${paint.body}` : ""} diffuseColor.rgb = 0.84 * base;`)
-      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-      float layer = dot(vP, uAxis) / 0.2, wide = fwidth(layer), flatFace = smoothstep(0.93, 0.985, abs(dot(normalize(vN), uAxis)));
-      roughnessFactor += 0.03 * wob(layer / 9.0) * see(wide / 9.0) + 0.07 * (1.0 - see(wide)) * (1.0 - flatFace);`)
-      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-      { float tilt = 0.26 * sin(6.2831853 * layer) * see(wide) + 0.1 * wob(layer) * see(wide) + 0.016 * wob(layer / 4.0) * see(wide / 4.0) + 0.006 * wob(layer / 17.0) * see(wide / 17.0);
-        normal += normalize(vAxis) * tilt * (1.0 - flatFace);
-        ${lines ? `vec3 dir = normalize(cross(uAxis, vec3(0.31, 0.95, 0.27))); float line = dot(vP, dir) / 0.42, lw = fwidth(line);
-        normal += normalize(vDiag) * (0.15 * sin(6.2831853 * line) * see(lw) + 0.05 * wob(line) * see(lw) + 0.022 * wob(line / 6.0) * see(lw / 6.0)) * flatFace;` : ""}
-        normal = normalize(normal); }`)
       .replace("#include <aomap_fragment>", AO + "\n{ vec3 q = reflectedLight.directSpecular; float top = max(q.r, max(q.g, q.b)); if (!(top < 1.5)) reflectedLight.directSpecular = vec3(0.0); }");      // a sliver of a triangle can have no clear direction: one pixel would shine like a lamp
     if (paint) s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += glowAt(vW.xy - vec2(0.0, 640.0)) * uColor * 5.0 * shine;");
   };
-  m.customProgramCacheKey = () => `printed${lines}${paint?.key || ""}`; if (!paint) made.set(key, m); return m;
+  m.customProgramCacheKey = () => `printed${paint?.key || ""}`; if (!paint) made.set(slot, m); return m;
 }
 // metal, glass, black plastic: shading in the corners and the light of the ring
 export function shaded(opts, name = "shaded", more = (s) => s) {

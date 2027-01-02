@@ -48,7 +48,7 @@ export async function dressHead(s, plain, top, always) {
     soft(h); g = backShape(h, backOf(h, cutInto(h, layersOf(list, h.area))), s.size, plain, top);
     made.set(key, g); if (made.size > 4) { const old = made.keys().next().value; made.get(old).dispose(); made.delete(old); }      // one still in use is simply sent to the graphics card again
   }
-  return [[plain, hole(s.size, back, h.area)], [g, (floor ??= M.printed("arm", [0, 0, 1], true, { key: "cut", head: "varying float vCut;", body: "base *= vCut * vCut;", uniforms: {}, vertex: ["attribute float cut; varying float vCut;", "vCut = cut;"] }))]];
+  return [[plain, hole(s.size, back, h.area)], [g, (floor ??= M.printed("arm", { key: "cut", head: "varying float vCut;", body: "base *= vCut * vCut;", uniforms: {}, vertex: ["attribute float cut; varying float vCut;", "vCut = cut;"] }))]];
 }
 // the back as Head Studio makes it (skin.js) as a shape on the arm: h = the head, p, q, col = points, normals, how light; what it is given changes
 export function backShape(h, { p, q, col }, size, plain, top) {
@@ -62,7 +62,7 @@ export function backShape(h, { p, q, col }, size, plain, top) {
   const g = new THREE.BufferGeometry(), set = (name, a, w, norm) => g.setAttribute(name, new THREE.BufferAttribute(a, w, norm)); set("position", P, 3); set("normal", Q, 3); set("ao", ao, 1, true); set("led", led, 1, true); set("cut", cut, 1, true); g.computeBoundingSphere(); return g;
 }
 function hole(size, back, [x0, y0, x1, y1]) {
-  if (!holes.has(size)) { const E = 0.05, f = (v) => v.toFixed(3); holes.set(size, M.printed("arm", [0, 0, 1], true, { key: "hole", head: "uniform mat4 uBack;", uniforms: { uBack: { value: back } },
+  if (!holes.has(size)) { const E = 0.05, f = (v) => v.toFixed(3); holes.set(size, M.printed("arm", { key: "hole", head: "uniform mat4 uBack;", uniforms: { uBack: { value: back } },
     body: `{ vec3 l = (uBack * vec4(vP, 1.0)).xyz; if (l.x > ${f(x0 + E)} && l.x < ${f(x1 - E)} && l.y > ${f(y0 + E)} && l.y < ${f(y1 - E)} && dot(mat3(uBack) * vN, vec3(0.0, 0.0, 1.0)) > 0.25) discard; }` })); }
   return holes.get(size);
 }
