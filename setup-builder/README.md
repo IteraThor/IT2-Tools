@@ -4,8 +4,8 @@ Pick a setup in 3D, get one print file for Bambu Studio, a parts list and an ani
 from the start page of IT2 Tools yet. Open it with the local server of IT2 Tools at `/setup-builder/`. No build step.
 
 - **Build:** cams, length, heat inserts or self-tapping, light (own ring, WLED ring, Target Corona, Winmau Plasma), shape of the ring, place
-  of the arms, shroud, wall or baseplate, rotating mount, colors. Every change is a short movement of the real parts; a click skips it.
-- **Parts:** what to print and to buy. Pointing at a line shows the part. Download of the `.3mf`, list and link to copy.
+  of the arms, shroud, wall or baseplate, rotating mount, colors. What the wall looks like is not part of the build and has its own button on the picture, "Environment". Every change is a short movement of the real parts; a click skips it.
+- **Parts:** one list of everything a setup needs, filament by color included. What somebody has is ticked off; a small window takes prices for the rest. Pointing at a line shows a tip with a sketch (`js/tips.js`), fades everything else and flies to the part if it is small; on a phone the "i" does that. Download of the `.3mf`, list and link to copy.
 - **Assembly:** one step after the other. Play, next, back, repeat, "Play all"; arrow keys and space work too.
 
 - **Personalize the ring:** button in "Light", or a click on the ring. Ring Studio opens as a layer over the picture, "Done" (or the back button
@@ -43,7 +43,9 @@ device (the newest 30 logos, IndexedDB `it2-setup-builder`); who opens the link 
 | `js/headart.js` | Design of the heads: the real back with everything cut in, in the picture and in the print file; the logo files |
 | `js/studio.js` | Ring Studio and Head Studio as layers: loading, flight, camera, from one to the other, back button |
 | `js/ringart.js`, `js/artlink.js` | Design of the ring: on the picture, in the print file, its colors and time; packed into the link and checked |
-| `js/walls.js` | The wall: paint, plaster, concrete, brick, acoustic panels, their colors, drawn in the shader without pictures. New surfaces go at the end of `LOOKS`, the link counts them |
+| `js/boards.js` | Looks of the dartboard and the surround, all drawn here: no photos, names or logos of makers |
+| `js/prices.js` | Prices people type in for the parts list, kept on their device; filament per kg and color, the rest per row |
+| `js/walls.js` | The room: height of the bull (1.73 m), wall (paint, plaster, brick, acoustic panels) and floor (polished, wood, tiles, carpet), their colors, drawn in the shader without pictures. Each look keeps its number `n`, the link uses it |
 | `js/file3mf.js` | The print file: each part with its own tested settings, plates sorted by color |
 | `js/bom.js` | The parts list |
 | `js/main.js` | The page. `window.test` is for checks |

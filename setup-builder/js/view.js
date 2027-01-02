@@ -7,7 +7,7 @@ import { clamp } from "./motion.js";
 export function createView(canvas, phone) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.toneMapping = THREE.NoToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  const camera = new THREE.PerspectiveCamera(26, 1, 60, 9000), garage = createGarage(renderer, phone), post = createPost(renderer), target = new THREE.Vector3();
+  const camera = new THREE.PerspectiveCamera(26, 1, 60, 17000), garage = createGarage(renderer, phone), post = createPost(renderer), target = new THREE.Vector3();
   const V = { renderer, camera, garage, post, yaw: 0, pitch: 0, zoom: 1, free: [0, 0, 1, 1], w: 0, h: 0, moments: phone ? 2 : 6, ratio: Math.min(devicePixelRatio, phone ? 1.5 : 1.75), stir: 3 };
   let sx = 0, sy = 0;                  // the picture sits in the free part of the window: free = [left, top, right, bottom] as shares
 
@@ -18,10 +18,10 @@ export function createView(canvas, phone) {
   // V.meet = { k, at }: on the way (k = 0 to 1) to the camera of a studio that is about to lie over the picture, at = its place as numbers, the last one its roll; lamp: how much light comes along with the camera; quiet: how much the light ring steps back; open: how far the ring is taken apart
   V.meet = null; V.lamp = 0; V.soft = 1;           // lamp: some of that light stays while the view is near a head
   V.look = (v) => {
-    const [l, t, r, b] = V.now || V.free, w = r - l, h = b - t, fit = Math.max(1 / h, (camera.aspect < 1 ? 1.04 : 0.92) / (camera.aspect * w)), d = clamp(v[2] * V.zoom * fit, 190, 3900), p = clamp(v[1] + V.pitch, -0.3, 1.5), y = v[0] + V.yaw;
+    const [l, t, r, b] = V.now || V.free, w = r - l, h = b - t, fit = Math.max(1 / h, (camera.aspect < 1 ? 1.04 : 0.92) / (camera.aspect * w)), d = clamp(v[2] * V.zoom * fit, 190, Math.max(6600, v[2] / h)), p = clamp(v[1] + V.pitch, -0.3, 1.5), y = v[0] + V.yaw;
     let q = [y, p, d, v[3], v[4], v[5], (0.5 - (l + r) / 2) * V.w, (0.5 - (t + b) / 2) * V.h, 0];
     if (V.meet) { const { k, at } = V.meet; q = q.map((a, i) => (i === 2 ? a * (at[i] / a) ** k : a + (at[i] - a) * k)); }
-    camera.near = V.meet && q[2] < 500 ? 20 : 60; target.set(q[3], q[4], q[5]); camera.position.set(q[3] + q[2] * Math.cos(q[1]) * Math.sin(q[0]), Math.max(14, q[4] + q[2] * Math.sin(q[1])), q[5] + q[2] * Math.cos(q[1]) * Math.cos(q[0])); camera.up.set(-Math.sin(q[8]), Math.cos(q[8]), 0); camera.lookAt(target);
+    camera.near = V.meet && q[2] < 500 ? 20 : 60; target.set(q[3], q[4], q[5]); camera.position.set(q[3] + q[2] * Math.cos(q[1]) * Math.sin(q[0]), Math.max(garage.level + 14, q[4] + q[2] * Math.sin(q[1])), q[5] + q[2] * Math.cos(q[1]) * Math.cos(q[0])); camera.up.set(-Math.sin(q[8]), Math.cos(q[8]), 0); camera.lookAt(target);
     sx = q[6]; sy = q[7];
   };
   // what stands at this place of the window, out of the kinds in `what`; "" = nothing of it

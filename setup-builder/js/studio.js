@@ -2,6 +2,7 @@
 // always the one of the builder (V). Its camera flies to the place where the studio wants it and then follows the studio, and what is made
 // there is shown on the setup at once. The page is loaded once and sleeps while nobody sees it.
 import { clamp, mix, soft } from "./motion.js";
+import { FLOOR } from "./walls.js";
 
 const FLY = 1.15;                      // s
 const near = (a, b) => a + 2 * Math.PI * Math.round((b - a) / (2 * Math.PI));      // the same angle, the short way from b
@@ -20,7 +21,7 @@ export function createStudio({ name, path, more = {}, see, lamp = 0, quiet = 0, 
   };
   const eye = {
     draw(at) { if (state !== "open") return; V.meet = { k: 1, at: place(at), lamp, quiet, open: at.open || 0 }; draw(); },
-    lift(p) { const t = rad(), [, y] = spin(p.x, p.y, t), up = 14 - height - y; if (up > 0) { p.x += up * Math.sin(t); p.y += up * Math.cos(t); } },     // the floor; V.look stops at the same height
+    lift(p) { const t = rad(), [, y] = spin(p.x, p.y, t), up = FLOOR + 14 - height - y; if (up > 0) { p.x += up * Math.sin(t); p.y += up * Math.cos(t); } },     // the floor; V.look stops at the same height
     ...see,
   };
 

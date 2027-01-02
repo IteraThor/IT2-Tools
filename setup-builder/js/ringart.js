@@ -2,7 +2,7 @@
 // draws comes from Ring Studio, nothing is copied.
 import * as THREE from "../../ring-studio/vendor/three.module.js";
 import { BAND, CURVE, FLAT_IN, LEN, R0, arms, kindOf, layoutOf, lenOf, line, lineEnd, lineStart, loadParts, midOf, partList, placeOf, setArms, startOf, way, within } from "../../ring-studio/js/ring.js";
-import { FONTS, closedLine, drawItems, drawPattern, fontCss, forgetFonts, litAreas } from "../../ring-studio/js/art.js";
+import { FONTS, labelsOf, closedLine, drawItems, drawPattern, fontCss, forgetFonts, litAreas } from "../../ring-studio/js/art.js";
 import { forgetFits } from "../../ring-studio/js/fit.js";
 import { OWN, isOwn as isOwnFont, restoreFonts } from "../../ring-studio/js/ownfonts.js";
 import { firstArt, onBase, seat, setLine, sideOn, withKind, withRing } from "../../ring-studio/js/design.js";
@@ -93,8 +93,10 @@ export function dress(s) {
 
 // ---- print file and time
 export async function ringProject(s) { const art = artOf(s); await ready(art); await loadParts(layoutOf(art)); setArms(layoutOf(art)); seat(art); setLine(art); return makeFile(art, false); }
+// grams of each color that lies in the front, 0.6 mm deep (three layers), two dots per mm
+function inkGrams(art) { const n = [0, 0, 0, 0]; for (const k of partList()) for (const c of labelsOf(art, k, 2).L) n[c]++; return n.map((v) => (v / 4) * 0.6 * 0.00124); }
 export function artCost(s) {
   const art = artOf(s), key = JSON.stringify([art, OWN.length]); if (!costs.has(key)) { if (costs.size > 40) costs.clear();
-    costs.set(key, inRing(s, () => { seat(art); setLine(art); const plain = estimate({ ...art, pattern: null, items: [] }), e = estimate(art); return { min: Math.max(0, Math.round((e.hours - plain.hours) * 60)), changes: e.changes, colors: usedInks(art).slice(1).map((i) => art.colors[i]) }; })); }
+    costs.set(key, inRing(s, () => { seat(art); setLine(art); const plain = estimate({ ...art, pattern: null, items: [] }), e = estimate(art); return { min: Math.max(0, Math.round((e.hours - plain.hours) * 60)), changes: e.changes, colors: usedInks(art).slice(1).map((i) => art.colors[i]), g: inkGrams(art).filter((g, i) => i && usedInks(art).includes(i)) }; })); }
   return costs.get(key);
 }

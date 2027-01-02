@@ -3,8 +3,8 @@
 import * as THREE from "../../ring-studio/vendor/three.module.js";
 
 const color = (c) => ({ value: new THREE.Color(c) });
-export const slots = Object.fromEntries(["arm", "lid", "ring", "shroud", "wall"].map((k) => [k, { a: color("#888"), b: color("#888") }]));
-export const U = { uLed: { value: 0 }, uWave: { value: new THREE.Vector2(-1e5, 160) }, uLook: { value: new THREE.Vector2() }, uGlow: color("#ff5b1f"), uRainbow: { value: 0 }, uColor: { value: 0 }, uTime: { value: 0 }, uScreen: { value: 0 }, uSheen: { value: 0.0025 }, uLift: { value: 0 } };   // uScreen: 1 = a shroud stands between the ring and the outside; uSheen: what every part throws back, whatever its color; uLift: dark arms a little lighter while somebody looks at a head, or nothing of the design could be seen
+export const slots = Object.fromEntries(["arm", "lid", "ring", "shroud", "wall", "floor", "foam", "foamline", "wire", "digit"].map((k) => [k, { a: color("#888"), b: color("#888") }]));
+export const U = { uMark: { value: 0 }, uLed: { value: 0 }, uWave: { value: new THREE.Vector2(-1e5, 160) }, uLook: { value: new THREE.Vector2() }, uFloorLook: { value: new THREE.Vector2() }, uFoam: { value: new THREE.Vector2() }, uPrint: { value: null }, uFaceA: { value: null }, uFaceB: { value: null }, uShown: { value: new THREE.Vector2(1, 1) }, uGlow: color("#ff5b1f"), uRainbow: { value: 0 }, uColor: { value: 0 }, uTime: { value: 0 }, uScreen: { value: 0 }, uSheen: { value: 0.0025 }, uLift: { value: 0 } };   // uScreen: 1 = a shroud stands between the ring and the outside; uSheen: what every part throws back, whatever its color; uLift: dark arms a little lighter while somebody looks at a head, or nothing of the design could be seen
 export const LED = "vec3(1.0, 0.95, 0.86)", SCALE = 680;           // color of the white strip; light on a part when it is on
 
 // centroid: on a sliver of a triangle the numbers would otherwise run far beyond those of its corners, and one pixel would shine like a lamp
@@ -42,16 +42,16 @@ export function printed(slot, paint = null) {
 export function shaded(opts, name = "shaded", more = (s) => s) {
   const m = new THREE.MeshPhysicalMaterial(opts);
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uLed: U.uLed, uScreen: U.uScreen, uSheen: U.uSheen, uGlow: U.uGlow, uRainbow: U.uRainbow, uColor: U.uColor, uTime: U.uTime });
+    Object.assign(s.uniforms, { uMark: U.uMark, uLed: U.uLed, uScreen: U.uScreen, uSheen: U.uSheen, uGlow: U.uGlow, uRainbow: U.uRainbow, uColor: U.uColor, uTime: U.uTime });
     s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\n${HEAD}`).replace("#include <begin_vertex>", BEGIN);
     s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform float uScreen, uSheen; uniform float uLed; centroid varying float vAo, vLed; varying vec3 vP, vN, vW; ${GLOW}`).replace("#include <aomap_fragment>", AO);
-    more(s);
+    more(s); s.vertexShader = s.vertexShader.replace("vAo = ao;", "vAo = mix(ao, 1.0, uMark);").replace("attribute float ao", "uniform float uMark; attribute float ao");      // a part somebody points at in the list: nothing around it keeps the light away
   };
   m.customProgramCacheKey = () => name; return m;
 }
-export const black = shaded({ color: "#0b0b0c", roughness: 0.42 }), steel = shaded({ color: "#c3c6cb", metalness: 1, roughness: 0.28 }), brass = shaded({ color: "#d9a441", metalness: 1, roughness: 0.3, side: THREE.DoubleSide });
+export const black = shaded({ color: "#0b0b0c", roughness: 0.42 }), steel = shaded({ color: "#c3c6cb", metalness: 1, roughness: 0.28 }), sheet = shaded({ color: "#d2d1ce", metalness: 0.85, roughness: 0.36 }), brass = shaded({ color: "#d9a441", metalness: 1, roughness: 0.3, side: THREE.DoubleSide });
 export const wood = shaded({ color: "#8a6a4a", roughness: 0.92, specularIntensity: 0.3 });
-export const glass = shaded({ color: "#07040f", roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02 }), cable = shaded({ color: "#b4b8bd", roughness: 0.5 });
+export const glass = shaded({ color: "#07040f", roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02 }), cable = shaded({ color: "#b4b8bd", roughness: 0.5 }), cord = shaded({ color: "#1a1b1e", roughness: 0.5 }), tinted = shaded({ color: "#ffffff", roughness: 0.45, vertexColors: true });      // tinted: wires and plugs, the color is in the shape
 export const clear = shaded({ color: "#8d9599", roughness: 0.34, specularIntensity: 1 }, "clear", (s) => {     // clear filament: lit from inside by the color strip
   s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += glowAt(vW.xy - vec2(0.0, 640.0)) * uColor * 5.0;");
 });

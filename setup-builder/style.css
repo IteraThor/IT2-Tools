@@ -1,5 +1,7 @@
 @font-face { font-family: Adventor; src: url(../ring-studio/fonts/texgyreadventor-regular.otf); font-weight: 400; font-display: block; }
 @font-face { font-family: Adventor; src: url(../ring-studio/fonts/texgyreadventor-bold.otf); font-weight: 700; font-display: block; }
+/* for input fields: the digits are taller than the font says, and a field cuts off what stands out */
+@font-face { font-family: "Adventor field"; src: url(../ring-studio/fonts/texgyreadventor-regular.otf); ascent-override: 115%; descent-override: 40%; line-gap-override: 0%; }
 @font-face { font-family: Anton; src: url(../ring-studio/fonts/Anton-Regular.ttf); }
 @font-face { font-family: Bangers; src: url(../ring-studio/fonts/Bangers-Regular.ttf); }
 @font-face { font-family: "Permanent Marker"; src: url(../ring-studio/fonts/PermanentMarker-Regular.ttf); }
@@ -20,13 +22,14 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.7; strok
 .busy #stage, #stage.mine:not(.drag) { cursor: pointer; }
 .studio { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; opacity: 0; pointer-events: none; z-index: 3; }
 .studio.on { opacity: 1; pointer-events: auto; }
-header, #panel { transition: opacity .35s, translate .5s cubic-bezier(.4, 0, .2, 1), visibility .5s; }
-.personal :is(header, #panel) { opacity: 0; visibility: hidden; }
+header, #panel, #backdrop { transition: opacity .35s, translate .5s cubic-bezier(.4, 0, .2, 1), visibility .5s; }
+.personal :is(header, #panel, #backdrop) { opacity: 0; visibility: hidden; }
 .personal #panel { translate: calc(100% + var(--pad)) 0; }
 
-header { position: fixed; inset: 0 0 auto; height: 72px; padding: 0 var(--pad); display: flex; align-items: center; gap: 16px; pointer-events: none; z-index: 2; }
-header > * { pointer-events: auto; }
+body > header { position: fixed; inset: 0 0 auto; height: 72px; padding: 0 var(--pad); display: flex; align-items: center; gap: 16px; pointer-events: none; z-index: 2; }
+body > header > * { pointer-events: auto; }
 h1 { font-size: 17px; letter-spacing: -.02em; display: flex; align-items: center; white-space: nowrap; }
+body > header h1 { background: rgb(14 14 16 / .86); padding: 0 18px 0 12px; margin-left: -4px; border-radius: 24px; height: 48px; }      /* the wall behind can be white */
 h1 svg { width: 24px; stroke: var(--hot); stroke-width: 5; }
 h1 a { display: flex; align-items: center; gap: 9px; height: 44px; text-decoration: none; }
 h1 a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
@@ -39,7 +42,7 @@ header nav button[aria-current="page"] { background: var(--on); color: #141414; 
 
 #panel { position: fixed; right: var(--pad); top: 76px; bottom: var(--pad); width: 372px; display: flex; flex-direction: column; background: rgb(14 14 16 / .86); border-radius: 22px; overflow: hidden; }
 #panel .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; display: grid; align-content: start; gap: 24px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; overscroll-behavior: contain; }
-#panel h3 { font-size: 14px; letter-spacing: -.01em; margin-bottom: 10px; }
+#panel h3, #looks h3 { font-size: 14px; letter-spacing: -.01em; margin-bottom: 10px; }
 #panel h2 { font-size: 21px; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; }
 .note { color: var(--soft); font-size: 13px; text-wrap: pretty; }
 section .note { margin-top: 9px; }
@@ -60,6 +63,8 @@ section button[aria-pressed="true"] small { color: rgb(20 20 20 / .7); font-weig
 section button.no { opacity: .38; cursor: not-allowed; }
 .pic { display: block; width: 28px; margin: 2px auto 5px; }
 .three button:has(.pic) { font-size: 13px; }
+section .boards button { display: grid; justify-items: center; gap: 7px; padding: 9px 4px; font-size: 13px; } .boards img { width: 64px; height: 64px; border-radius: 50%; }
+#looks .tabs button { font-size: 14px; }
 .colors { display: grid; grid-template-columns: repeat(auto-fill, 38px); gap: 10px; justify-content: space-between; }
 .colors > * { width: 38px; height: 38px; border-radius: 50%; background: var(--c, #222); box-shadow: inset 0 0 0 1px rgb(246 243 236 / .24); position: relative; cursor: pointer; }
 .colors .aurora { background: conic-gradient(#28ee94, #1abcee, #a63ff3, #ee46b4, #28ee94); }
@@ -69,6 +74,16 @@ section button.no { opacity: .38; cursor: not-allowed; }
 .colors .own::after { rotate: 90deg; }
 .colors input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .colors .own:has(:focus-visible) { outline: 2px solid var(--on); outline-offset: 3px; }
+
+#backdrop[hidden], #looks[hidden] { display: none; }
+#backdrop .open { position: fixed; left: var(--pad); bottom: var(--pad); height: 48px; padding: 0 20px 0 14px; border-radius: 24px; display: flex; align-items: center; gap: 10px; background: rgb(14 14 16 / .86); font-weight: 700; z-index: 1; }
+#backdrop .open:hover { background: rgb(38 38 41 / .92); }
+#backdrop .open i { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(246 243 236 / .34); }
+#looks { position: fixed; left: var(--pad); bottom: calc(var(--pad) + 56px); width: 296px; max-height: calc(100dvh - 76px - 56px - var(--pad)); overflow-y: auto; padding: 14px 18px 18px; border-radius: 22px; background: rgb(14 14 16 / .92); display: grid; gap: 18px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; overscroll-behavior: contain; z-index: 2; }
+#looks header { display: flex; align-items: center; justify-content: space-between; margin: 0 -8px -12px 0; }
+#looks .tabs { padding: 0 12px; margin: 0 -18px; }
+#looks h2 { font-size: 19px; letter-spacing: -.02em; }
+#looks header button { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; } #looks header button:hover { background: var(--fill); } #looks header svg { width: 22px; }
 
 #panel footer { padding: 16px 20px 20px; border-top: 1px solid var(--line); display: grid; gap: 12px; }
 #panel dl { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; }
@@ -80,15 +95,36 @@ section button.no { opacity: .38; cursor: not-allowed; }
 .second { height: 44px; border-radius: 22px; background: var(--fill); }
 .second:hover { background: rgb(246 243 236 / .16); }
 
-.print li, .buy li { display: flex; align-items: baseline; gap: 10px; padding: 8px 10px; margin: 0 -10px; border-radius: 9px; }
-.see { cursor: default; } .see:hover, .see:focus { background: var(--fill); outline: 0; }
-.print i { width: 12px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgb(246 243 236 / .3); flex: none; translate: 0 1px; }
-.print .inks { display: flex; gap: 5px; margin-top: 3px; }
-.print b, .buy b { min-width: 34px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.print span, .buy span { flex: 1; }
-.print em { font-style: normal; font-variant-numeric: tabular-nums; }
-.print small, .buy small { display: block; color: var(--soft); font-size: 13px; }
-.buy .links { flex: none; display: grid; justify-items: end; gap: 3px; font-size: 13px; }
+.buy li { display: flex; align-items: center; gap: 10px; min-height: 42px; }
+.buy b, .needs b { min-width: 34px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.buy span, .needs span { flex: 1; line-height: 1.3; }
+.buy em, .needs em { font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; } .buy em { font-size: 13px; color: var(--soft); }
+.needs li { margin: 0 -10px; border-radius: 9px; } .needs li:hover, .needs li:has(:focus-visible) { background: var(--fill); }
+.needs label { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 5px 10px; cursor: pointer; }
+.needs label > span:not(.links) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; } .needs small { color: var(--soft); font-size: 13px; }
+.needs input, .full input { width: 20px; height: 20px; margin: 0; flex: none; appearance: none; border-radius: 6px; box-shadow: inset 0 0 0 1.5px rgb(246 243 236 / .38); cursor: pointer; } .needs input { margin-right: 2px; }
+.needs input:checked, .full input:checked { box-shadow: none; background: var(--on) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5.2 10.4 3.2 3.2 6.4-7' fill='none' stroke='%23121214' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.needs li { display: flex; align-items: center; } .needs label { flex: 1; min-width: 0; } .needs .i { display: none; }
+#tip { position: fixed; right: calc(var(--pad) + 372px + 12px); top: 76px; width: 300px; padding: 18px 20px 20px; border-radius: 22px; background: rgb(14 14 16 / .94); display: grid; gap: 10px; z-index: 2; pointer-events: none; } #tip[hidden], #tip .x { display: none; }
+#tip h3 { font-size: 17px; letter-spacing: -.02em; } #tip p, #tip li { line-height: 1.45; } #tip ol { list-style: decimal; padding-left: 20px; display: grid; gap: 4px; } #tip .uses { color: var(--soft); font-size: 13px; }
+#tip svg { width: 100%; stroke-width: 1.5; margin: 2px 0; } #tip text { fill: var(--on); stroke: none; font: 400 12px Adventor, sans-serif; } #tip .hot { fill: var(--hot); font-weight: 700; } #tip .soft { fill: var(--soft); } #tip .fill { fill: rgb(246 243 236 / .1); } #tip .thin { stroke-width: 1; stroke: var(--soft); } #tip .dash { stroke-dasharray: 3 3; } #tip .dim, #tip .here { stroke: var(--hot); } #tip .lit { fill: #fff3d6; stroke: none; } #tip .cut { stroke: var(--hot); stroke-dasharray: 5 4; } #tip .minus { stroke: var(--soft); }
+.needs .had :is(b, span, .ink) { opacity: .42; } .needs .had span { text-decoration: line-through; } .needs .had small { display: none; }
+.ink { width: 18px; height: 18px; flex: none; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgb(246 243 236 / .34); } .ink.clear { background: linear-gradient(135deg, rgb(246 243 236 / .5), rgb(246 243 236 / .05) 60%); }
+#panel.parts h3 { margin-bottom: 5px; } #panel.parts h2 { margin-bottom: 5px; } #panel.parts section .note { margin-top: 0; }
+#panel.parts .scroll > section { margin-top: -4px; } #panel.parts footer .note { margin: -2px 0 0; font-size: 13px; text-align: center; }
+.sum { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; } .sum span { font-size: 19px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; } .sum small { display: block; font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--soft); } .sum button { height: 44px; padding: 0 20px; border-radius: 22px; background: var(--fill); flex: none; } .sum button:hover { background: rgb(246 243 236 / .16); }
+#prices { margin: auto; width: min(440px, calc(100vw - 32px)); max-height: min(760px, calc(100dvh - 48px)); padding: 0; border: 0; border-radius: 22px; background: #121214; color: var(--on); overflow: hidden; } #prices[open] { display: flex; flex-direction: column; } #prices::backdrop { background: rgb(0 0 0 / .6); }
+#prices header { position: static; display: flex; align-items: center; gap: 8px; padding: 14px 12px 12px 22px; } #prices h2 { flex: 1; font-size: 21px; letter-spacing: -.02em; } #prices h3 { font-size: 14px; margin-bottom: 4px; }
+#prices header button { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; } #prices header button:hover { background: var(--fill); } #prices header svg { width: 22px; }
+#prices select { height: 36px; padding: 0 8px 0 12px; border-radius: 18px; background: var(--fill); font: inherit; color: inherit; border: 0; cursor: pointer; } #prices option { background: #1a1a1c; }
+#prices .scroll { overflow-y: auto; padding: 4px 22px 18px; display: grid; gap: 20px; align-content: start; scrollbar-width: thin; scrollbar-color: var(--line) transparent; overscroll-behavior: contain; } #prices footer { padding: 14px 22px 20px; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+.total small { color: var(--soft); font-size: 13px; }
+.price { width: 84px; height: 34px; flex: none; margin: 1px 0; padding: 0 10px; border: 0; border-radius: 9px; background: var(--fill); color: var(--on); font: inherit; font-family: "Adventor field", "Century Gothic", sans-serif; font-variant-numeric: tabular-nums; text-align: right; }
+.full { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 4px; cursor: pointer; }
+.price::placeholder { color: rgb(246 243 236 / .3); } .price:hover { background: rgb(246 243 236 / .14); } .price:focus { outline: 2px solid var(--on); outline-offset: -1px; } .price.bad { outline: 2px solid var(--hot); outline-offset: -1px; }
+.total { display: flex; align-items: baseline; justify-content: space-between; } .total small { margin-left: 10px; } .total b { font-size: 21px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .price, #prices select { font-size: 16px; } .price { height: 40px; } #prices select { height: 44px; border-radius: 22px; } .needs label { min-height: 44px; } }
+.needs .links { flex: none; display: grid; justify-items: end; gap: 3px; font-size: 13px; }
 
 #now { padding: 22px 20px 20px; border-bottom: 1px solid var(--line); }
 #now > small { color: var(--soft); font-size: 13px; }
@@ -126,9 +162,9 @@ section button.no { opacity: .38; cursor: not-allowed; }
 
 @media (max-width: 760px) {
   :root { --pad: 14px; }
-  header { height: 60px; gap: 8px; }
+  body > header { height: 60px; gap: 8px; }
   h1 span, h1 a { font-size: 0; gap: 0; } h1 span { display: none; }
-  h1 a { width: 44px; justify-content: center; margin-left: -10px; }
+  body > header h1 { padding: 0 2px; margin: 0; } h1 a { width: 44px; justify-content: center; }
   header nav { order: 0; flex: 1; width: auto; }
   #panel { inset: auto 0 0; width: auto; height: 48dvh; border-radius: 20px 20px 0 0; background: rgb(14 14 16 / .94); }
   #panel .scroll { padding: 16px; gap: 20px; }
@@ -136,12 +172,18 @@ section button.no { opacity: .38; cursor: not-allowed; }
   #panel.build footer { grid-template-columns: 1fr auto; align-items: center; }
   #panel.build dt { display: none; } #panel dd { font-size: 14px; }
   .build .main { height: 42px; padding: 0 16px; font-size: 14px; }
-  #panel.parts { height: 56dvh; }
-  .parts footer .note { display: none; }
+  #panel.parts { height: 62dvh; } #panel.parts footer .note { display: none; }
+  #prices { margin: auto 0 0; width: 100%; max-width: 100%; max-height: 88dvh; border-radius: 20px 20px 0 0; } #prices footer { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .needs .i { display: grid; place-items: center; position: relative; width: 44px; height: 44px; flex: none; } .needs .i::before { content: ""; position: absolute; inset: 11px; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgb(246 243 236 / .38); } .needs .i[aria-expanded="true"]::before { box-shadow: inset 0 0 0 2px var(--hot); }
+  #tip { inset: auto 0 0; width: auto; min-height: 62dvh; max-height: 80dvh; overflow-y: auto; align-content: start; padding: 20px 16px max(16px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; pointer-events: auto; background: #0f0f11; } #tip h3 { padding-right: 44px; } #tip div svg { max-height: 200px; }
+  #tip .x { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 44px; height: 44px; } #tip .x svg { width: 22px; }
   #panel.assemble { height: auto; max-height: 52dvh; }
   #panel.assemble .scroll { display: none; }
   #now { padding: 14px 16px 12px; border: 0; } #now h2 { font-size: 18px; margin: 2px 0 6px; }
   .chips { margin-top: 10px; }
+  #backdrop .open { top: 66px; bottom: auto; height: 44px; font-size: 13px; padding: 0 16px 0 12px; }
+  #looks { inset: auto 0 0; width: auto; max-height: none; height: 48dvh; border-radius: 20px 20px 0 0; background: rgb(14 14 16 / .98); padding: 8px 16px max(16px, env(safe-area-inset-bottom)); align-content: start; }
+  #panel.parts ~ #backdrop #looks { height: 62dvh; }
   .personal #panel { translate: 0 100%; }
   #say { left: 50%; bottom: calc(50dvh + 12px); width: max-content; }
 }

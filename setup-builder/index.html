@@ -18,6 +18,9 @@
   <nav aria-label="Steps"><button type="button" data-mode="build" aria-current="page">Build</button><button type="button" data-mode="parts">Parts</button><button type="button" data-mode="assemble">Assembly</button></nav>
 </header>
 <aside id="panel"></aside>
+<div id="backdrop"><button type="button" class="open" aria-expanded="false" aria-controls="looks"><i></i>Environment</button><div id="looks" role="group" aria-label="Environment" hidden></div></div>
+<div id="tip" role="note" hidden></div>
+<dialog id="prices" aria-label="Prices"></dialog>
 <p id="say" role="status"></p>
 <div id="cover"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="40"/></svg></div>
 <script type="module" src="js/main.js"></script>
